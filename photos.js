@@ -51,7 +51,7 @@ const SITE = {
   // Visitor counting with GoatCounter (free, no cookies, no consent banner).
   // Put your account code here, e.g. "chrisinthewild" for
   // chrisinthewild.goatcounter.com. Leave it empty and nothing is counted.
-  goatcounter: "",
+  goatcounter: "chrisinthewild",
   // the year fills itself in, so it never goes stale
   copyright: `© ${new Date().getFullYear()} Chris Manning. All rights reserved.`,
 
