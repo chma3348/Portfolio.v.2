@@ -14,6 +14,27 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const BUILD = (document.currentScript && new URL(document.currentScript.src).search) || "";
 window.BUILD = BUILD;
 
+/* Visitor counting (GoatCounter), off until SITE.goatcounter holds the
+   account code, and only ever on the real domain, never while testing
+   locally. The page view counts itself; count() adds which sections get
+   opened and which games get played. Anything counted before the script
+   has loaded waits in a queue rather than being lost. */
+const count = (() => {
+  const code = SITE.goatcounter;
+  if (!code || !/(^|\.)chrisinthewild\.com$/.test(location.hostname)) return () => {};
+  const queue = [];
+  const send = (path) => {
+    try { window.goatcounter.count({ path, title: path, event: true }); } catch (e) {}
+  };
+  const s = document.createElement("script");
+  s.async = true;
+  s.src = "https://gc.zgo.at/count.js";
+  s.dataset.goatcounter = `https://${code}.goatcounter.com/count`;
+  s.onload = () => queue.splice(0).forEach(send);
+  document.head.append(s);
+  return (path) => (window.goatcounter && window.goatcounter.count ? send(path) : queue.push(path));
+})();
+
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 const COARSE  = matchMedia("(pointer: coarse)");
 
@@ -1647,6 +1668,7 @@ let bestBefore = 0;
 
 function startGame(name) {
   lastGame = name;
+  count("game/" + name);
   bestBefore = bestFor(name);
   runnerActive = true;
   loadGame(name).then((mod) => {
@@ -2029,6 +2051,7 @@ function route() {
   const sheetScene = dlg.open ? null : sheetSceneFor(sec);
   $$("dialog[open]").forEach((d) => { if (d.id !== "dlg-" + sec) d.close(); });
   if (!dlg.open) {
+    count("section/" + sec);
     if (scene) dlg.classList.add("fx", "arriving", "dusk");
     if (sheetScene) dlg.classList.add("fx");
     /* open first, build second: the mosaic measures the grid's real width,
@@ -2318,7 +2341,7 @@ function dressGallery(sec) {
     <nav class="gal-links" aria-label="Elsewhere">
       <button type="button" data-map>← back to the map</button>
       ${sec === "everything" || next === "everything" ? "" :
-        `<button type="button" data-next="everything">the whole lot — all ${all} photographs →</button>`}
+        `<button type="button" data-next="everything">the whole lot, all ${all} photographs →</button>`}
     </nav>` : "";
   dlg.insertAdjacentHTML("beforeend", `
     <footer class="gal-end">
@@ -3392,7 +3415,8 @@ contactForm.addEventListener("submit", (e) => {
   })
     .then((r) => { if (!r.ok) throw new Error(r.status); })
     .then(() => {
-      cfStatus.textContent = "Thank you — message sent.";
+      cfStatus.textContent = "Thanks, message sent.";
+      count("contact/sent");
       cfStatus.className = "form-status good";
       contactForm.reset();
     })

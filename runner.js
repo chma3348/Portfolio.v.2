@@ -529,7 +529,7 @@ window.Runner = (function () {
 
     if (TOUCH.matches) {
       // no keyboard here: the footer teaches swipes, and "esc" would be a lie
-      $(".rk-help", root).textContent = "swipe — ← → corner · ↑ jump · ↓ sploot";
+      $(".rk-help", root).textContent = "swipe ← → corner · ↑ jump · ↓ sploot";
       $("#rkQuit", root).textContent = "✕";
     }
   }
@@ -742,7 +742,7 @@ window.Runner = (function () {
     const sw = TOUCH.matches;   // thumbs get swipe words, not key glyphs
     // the whole scheme up front, then each one again when it first matters
     if (!taught.all) {
-      say("all", sw ? "swipe — ← → corners · ↑ jump · ↓ sploot"
+      say("all", sw ? "swipe ← → corners · ↑ jump · ↓ sploot"
                     : "← → corners · ↑ jump · ↓ sploot", 4);
       return;
     }
@@ -1153,7 +1153,7 @@ window.Runner = (function () {
     if (mode === "recall") { quit(); return; }   // esc again skips the walk-back
     overBox.hidden = true;
     Lr.shout.hidden = false;
-    Lr.shout.textContent = "Felix! here boy —";
+    Lr.shout.textContent = "Felix! here, boy!";
     /* Take the baton from wherever he actually is — mid-corner he won't be
        centred, and starting anywhere else is the jump we're avoiding. */
     const here = project(px, pz, lift());

@@ -35,7 +35,7 @@ function p(file, caption, place) {
     src:   "photos/full/" + file,
     caption: caption || "",
     place: place || "",
-    alt: caption ? caption + (place ? " — " + place : "") : "Photograph by Chris Manning",
+    alt: caption ? caption + (place ? ", " + place : "") : "Photograph by Chris Manning",
   };
 }
 
@@ -46,15 +46,21 @@ const SITE = {
   dogName: "Felix",
 
   email: "c.manning@chrisinthewild.com",
-  location: "Boston, MA, USA",
-  copyright: "© 2024 Chris Manning. All rights reserved.",
+  location: "Denver, CO, USA",
+
+  // Visitor counting with GoatCounter (free, no cookies, no consent banner).
+  // Put your account code here, e.g. "chrisinthewild" for
+  // chrisinthewild.goatcounter.com. Leave it empty and nothing is counted.
+  goatcounter: "",
+  // the year fills itself in, so it never goes stale
+  copyright: `© ${new Date().getFullYear()} Chris Manning. All rights reserved.`,
 
 
   collections: {
     peaks: {
       title: "Peaks & Wilds",
       pageNo: 12,
-      blurb: "Landscapes — mountains, high country, and the light that made me stop walking.",
+      blurb: "Mountains, high country, and the light that made me stop walking.",
       featured: ["Landscape-28.jpg", "Landscape-15.jpg", "Landscape-34.jpg", "Landscape-33.jpg"],
       photos: [
         p("Landscape-01.jpg"),
@@ -98,7 +104,7 @@ const SITE = {
     journeys: {
       title: "Journeys",
       pageNo: 24,
-      blurb: "Travel — roads, ranges and rooftops, from the Rockies to the Himalaya.",
+      blurb: "Roads, ranges and rooftops, from the Rockies to the Himalaya.",
       featured: ["Travel-01.jpg", "Travel-33.jpg", "Travel-43.jpg", "Travel-51.jpg"],
       photos: [
         p("Travel-01.jpg"),
@@ -159,7 +165,7 @@ const SITE = {
     portraits: {
       title: "Good Company",
       pageNo: 36,
-      blurb: "People — the ones who came along, and the ones I met on the way.",
+      blurb: "The ones who came along, and the ones I met on the way.",
       featured: ["Portrait-03.jpg", "Portrait-12.jpg", "Portrait-30.jpg", "Portrait-21.jpg"],
       photos: [
         p("Portrait-01.jpg"),

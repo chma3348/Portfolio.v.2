@@ -323,7 +323,7 @@ window.Ski = (function () {
       goalDone[i] = 1;
       saveGoals();
       const all = goalDone.every(Boolean);
-      L.goalToast.innerHTML = `<b>✓</b> ${gs[i][2]}` + (all ? `<span>all three — new goals next run</span>` : "");
+      L.goalToast.innerHTML = `<b>✓</b> ${gs[i][2]}` + (all ? `<span>all three! new goals next run</span>` : "");
       L.goalToast.hidden = false;
       L.goalToast.classList.remove("sk-stamped"); void L.goalToast.offsetWidth;
       L.goalToast.classList.add("sk-stamped");
@@ -2735,7 +2735,7 @@ window.Ski = (function () {
     return [
       [t ? "tap to jump" : "press space to jump", 2.8],
       ["hold it down in the air to backflip", 3.0],
-      ["let go early — you must land level with the slope", 3.4],
+      ["let go early: you must land level with the slope", 3.4],
       ["a red ⚠ sign means rocks ahead: jump them", 3.4],
       ["flips build a multiplier, and the multiplier makes you faster", 3.6],
     ];
@@ -2755,21 +2755,21 @@ window.Ski = (function () {
 
     const t = TOUCH.matches;
     if (state === "air" && airT > 0.35 && !taught.flip) {
-      tip("flip", "hold to flip — let go to land level", 3.0);
+      tip("flip", "hold to flip, let go to land level", 3.0);
       return;
     }
     const soonMark = marks.find((m) => m.x - x > 240 && m.x - x < 1100);
     if (soonMark && soonMark.bridged && !taught.bridge) {
-      tip("bridge", "too wide to jump — land on the bridge and grind across", 3.8);
+      tip("bridge", "too wide to jump: land on the bridge and grind across", 3.8);
       return;
     }
     if (soonMark && !taught.gap) {
-      tip("gap", "a crevasse — too wide to coast: jump it", 3.4);
+      tip("gap", "a crevasse, too wide to coast: jump it", 3.4);
       return;
     }
     const railSoon = rails.some((r) => r.kind !== "bridge" && r.x0 - x > 200 && r.x0 - x < 900);
     if (railSoon && !taught.rail) {
-      tip("rail", "land on the fence to grind it — it keeps your combo alive", 3.6);
+      tip("rail", "land on the fence to grind it, which keeps your combo alive", 3.6);
     }
   }
 
@@ -3044,7 +3044,7 @@ window.Ski = (function () {
     L.alert.hidden = true; L.avEdge.hidden = true;
     distEl.textContent = metres;            // the HUD and the stamp agree
     if (levelled) {
-      L.overGoals.innerHTML = `<p class="sk-goals-head">all three done!</p><p class="sk-goal sk-goal-new">new goals unlocked — set ${goalSet + 1}</p>`;
+      L.overGoals.innerHTML = `<p class="sk-goals-head">all three done!</p><p class="sk-goal sk-goal-new">new goals unlocked: set ${goalSet + 1}</p>`;
     } else renderGoalList(L.overGoals, true);
 
     $("#skWhy", root).textContent = why;

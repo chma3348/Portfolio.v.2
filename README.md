@@ -26,7 +26,7 @@ convenience only; you don't deploy it.
 | **Journeys** | 52 travel photographs |
 | **Good Company** | 34 portrait photographs |
 | **About me** | your bio, with the Chinatown photo |
-| **Say hello** | contact form + the email behind a sum, Boston MA |
+| **Say hello** | contact form + the email behind a sum, Denver CO |
 
 Plus **The Whole Lot** — all 121 photographs shuffled together. It has no landmark
 of its own: there's a link at the end of each gallery, a row in the Contents
@@ -811,6 +811,9 @@ sips -Z 700 -s format jpeg -s formatOptions 60 NEW.jpg --out photos/thumb/NEW.jp
 Both optional, and they only show in the full-screen viewer: the caption in
 handwriting, the place in type. Without them the viewer shows the gallery's name.
 
+To caption a lot at once, `photo-captions.xlsx` (kept out of git) lists every
+photo with a thumbnail and columns for place and caption.
+
 ### Choosing the big ones
 
 Each gallery has a `featured` list in [photos.js](photos.js) — file names of the
@@ -821,8 +824,8 @@ all of them.
 ## Editing your details
 
 Everything personal lives at the top of [photos.js](photos.js): your name,
-tagline, email, location, copyright, Felix's name, and the contact-form
-endpoint. The About text is in [index.html](index.html).
+tagline, email, location, Felix's name and the GoatCounter code. The copyright
+year fills itself in. The About text is in [index.html](index.html).
 
 ## Deploying
 
@@ -853,6 +856,14 @@ The "Powered by Netlify" badge is switched off in the project's settings.
   addresses and `photos/share.jpg`, a 1200×630 crop of Travel-49 made for
   previews (they crop to about 1.9:1). To change it, make a new 1200×630 image
   and replace that file, or point `og:image` at another one.
+- **Search engines**: `robots.txt` and `sitemap.xml` point Google at the one page,
+  and a `Person` block in the `<head>` (JSON-LD) says whose site it is and where.
+  Submit the sitemap once in Google Search Console.
+- **Visitor counts** use GoatCounter (free, no cookies, so no consent banner).
+  Off until `goatcounter` in [photos.js](photos.js) holds the account code, and
+  only counted on the real domain, never locally. Besides page views it records
+  `section/<name>` when a gallery or page opens, `game/runner` and `game/ski`
+  when a game starts, and `contact/sent`.
 
 ## Files
 
