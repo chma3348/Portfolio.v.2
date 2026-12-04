@@ -839,6 +839,11 @@ The "Powered by Netlify" badge is switched off in the project's settings.
   domain, hides the repo's working files (this README, notes, the dev server),
   and lets browsers keep photos for a week. The page, scripts and styles are
   re-checked on every visit.
+- **The contact form** goes through Netlify Forms (the form named `contact` in
+  `index.html`): each message is kept under **Forms** in the Netlify dashboard
+  and emailed to the address set in **Forms → Form notifications**
+  (`c.manning@chrisinthewild.com`). Form detection has to be switched on in
+  Netlify for the form to be picked up. Free plan: 100 messages a month.
 - **Bump the build tag on every deploy.** In [index.html](index.html), the links
   to `styles.css`, `photos.js` and `game.js` end in `?v=…` — change it (the date
   and a letter will do) whenever you push. `game.js` passes it on to everything

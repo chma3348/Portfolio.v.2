@@ -45,13 +45,10 @@ const SITE = {
 
   dogName: "Felix",
 
-  email: "cm@chrisclicks.com",
+  email: "c.manning@chrisinthewild.com",
   location: "Boston, MA, USA",
   copyright: "© 2024 Chris Manning. All rights reserved.",
 
-  /* The live form endpoint carried over from chrisclicks.com. */
-  formEndpoint:
-    "https://script.google.com/macros/s/AKfycbyqRWv_tdv2EcuN5bj5xNRmPV_OtN8HXEPNPYv9jxhgQmQMNcGZsPNay8dtu7K4-PaJ7w/exec",
 
   collections: {
     peaks: {

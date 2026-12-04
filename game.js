@@ -3319,8 +3319,7 @@ $("#dogNameTip").textContent = SITE.dogName;
 $("#colophon").textContent = SITE.copyright;
 
 /* ------------------------------------------------------------
-   contact — the email stays behind a sum so scrapers don't get it,
-   exactly as it works on chrisclicks.com today
+   contact — the email stays behind a sum so scrapers don't get it
    ------------------------------------------------------------ */
 
 const revealBtn = $("#revealBtn");
@@ -3363,7 +3362,9 @@ captchaAnswer.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); checkSum(); }
 });
 
-/* the form posts to the same Google Apps Script the old site used */
+/* Messages go through Netlify Forms: Netlify keeps each one in the site's
+   dashboard and emails it to the address set there (Forms → notifications).
+   Posted to the page itself, urlencoded, which is what Netlify expects. */
 const contactForm = $("#contactForm");
 const cfStatus = $("#cfStatus");
 
@@ -3384,12 +3385,12 @@ contactForm.addEventListener("submit", (e) => {
   cfStatus.className = "form-status";
   cfStatus.textContent = "Sending…";
 
-  fetch(SITE.formEndpoint, {
+  fetch("/", {
     method: "POST",
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ name, email, message }),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(new FormData(contactForm)).toString(),
   })
-    .then((r) => r.json())
+    .then((r) => { if (!r.ok) throw new Error(r.status); })
     .then(() => {
       cfStatus.textContent = "Thank you — message sent.";
       cfStatus.className = "form-status good";

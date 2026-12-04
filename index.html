@@ -28,7 +28,7 @@
      game.js passes it on to everything it loads later). Without it a browser
      can keep the old page from its cache and fetch the new scripts, and the
      map never starts. -->
-<link rel="stylesheet" href="styles.css?v=20261104e">
+<link rel="stylesheet" href="styles.css?v=20261204a">
 </head>
 <body>
 <!-- night mode before the first paint, not after game.js — or a returning
@@ -669,7 +669,15 @@
       <h2 id="ttl-contact">Say hello</h2>
       <p>Let's work together.</p>
 
-      <form id="contactForm" novalidate>
+      <!-- Netlify Forms picks this form up at deploy time (name="contact") and
+           emails each message on; game.js sends it without leaving the page.
+           bot-field is a honeypot: hidden from people, filled in by spam bots. -->
+      <form id="contactForm" name="contact" method="POST" data-netlify="true"
+            netlify-honeypot="bot-field" novalidate>
+        <input type="hidden" name="form-name" value="contact">
+        <p class="visually-hidden" aria-hidden="true">
+          <label>Leave this empty <input name="bot-field" tabindex="-1" autocomplete="off"></label>
+        </p>
         <div class="field">
           <label for="cf-name">Your name</label>
           <input id="cf-name" name="name" type="text" autocomplete="name" required>
@@ -763,8 +771,8 @@
   </button>
 </dialog>
 
-<script src="photos.js?v=20261104e"></script>
+<script src="photos.js?v=20261204a"></script>
 <!-- the games are fetched on demand — see loadGame() in game.js -->
-<script src="game.js?v=20261104e"></script>
+<script src="game.js?v=20261204a"></script>
 </body>
 </html>
