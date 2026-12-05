@@ -221,42 +221,46 @@ window.Runner = (function () {
   /* ---------- stage ---------- */
 
   /* Felix is a German Shepherd: pale coat, black saddle, big upright ears,
-     a bushy tail carried low. The old sprite drew him standing tall and
-     narrow — an upright egg with a head on it, which read as a penguin or a
-     cat. But the camera is above and behind him, looking DOWN onto his back,
-     so what you actually see of a running dog is squat and wide: two round
-     haunches, the back running away up the screen under the saddle, the
-     head beyond the shoulders (so the shoulders hide its bottom), ears up,
-     the tail hanging between the hind legs, and the hind paws kicking up
-     with their pads showing. Legs are a pale stroke inside an ink one.
-     Drawn bottom-up in depth: the far things (front legs, ears, head)
-     first, the near ones (hind legs, haunches, tail) last. */
+     a bushy tail carried low. The camera is above and behind him, looking
+     down the trail over his back. Two earlier versions went wrong in
+     opposite directions: drawn tall and narrow he was an upright egg with a
+     head on (a penguin, a cat); drawn squat and wide, belly on the ground,
+     legs as stubs out the sides, he was a beetle, a little short-legged
+     thing. What makes him a shepherd from behind is that he's UP ON HIS
+     LEGS: daylight under his belly, the hind legs long (thigh, hock, paw),
+     the front legs showing through the gap between them with their feet
+     higher up the screen because they're further away. The back narrows to
+     the shoulders and widens to two haunches; the saddle is a blanket down
+     the middle with pale flanks either side; the head sits beyond the
+     shoulders with the ears standing over it; the tail hangs between the
+     haunches and stops short of the ground, so the gap stays open.
+     Legs are a pale stroke inside an ink one. Drawn far to near: front
+     legs, head and ears, then hind legs, body, saddle, collar, tail. */
   const LIMB = (cls, d, pad) => `<g class="rk-leg ${cls}"><path class="rk-limb-o" d="${d}"/><path class="rk-limb-i" d="${d}"/>${pad || ""}</g>`;
-  const EAR_L = "M-9.6,-48.6 C-11.6,-55 -13.2,-61.6 -14,-68.2 Q-14,-70.8 -11.6,-69.6 C-8.2,-65 -4.6,-60 -1.6,-55.4 C-4.4,-53.4 -7.2,-51.2 -9.6,-48.6 Z";
-  const EAR_R = "M9.6,-48.6 C11.6,-55 13.2,-61.6 14,-68.2 Q14,-70.8 11.6,-69.6 C8.2,-65 4.6,-60 1.6,-55.4 C4.4,-53.4 7.2,-51.2 9.6,-48.6 Z";
+  const EAR_L = "M-8.4,-59.6 C-10.4,-66 -12.2,-72.8 -13,-80.2 Q-13,-82.8 -10.6,-81.6 C-7.4,-77 -4.2,-72 -1.4,-67 C-4,-65 -6.4,-62.6 -8.4,-59.6 Z";
+  const EAR_R = "M8.4,-59.6 C10.4,-66 12.2,-72.8 13,-80.2 Q13,-82.8 10.6,-81.6 C7.4,-77 4.2,-72 1.4,-67 C4,-65 6.4,-62.6 8.4,-59.6 Z";
   const DOG_RUN = `
     <g class="rk-bob">
-      ${LIMB("rk-lf1", "M-11.5,-31 L-15,-24.5")}
-      ${LIMB("rk-lf2", "M11.5,-31 L15,-24.5")}
-      <path class="rk-head" d="M-10.5,-46 C-11,-52 -6.5,-55.5 0,-55.5 C6.5,-55.5 11,-52 10.5,-46 C10,-41 5.8,-38 0,-38 C-5.8,-38 -10,-41 -10.5,-46 Z"/>
+      ${LIMB("rk-lf1", "M-4.2,-33 L-4.8,-22 L-4.4,-14.4", `<ellipse class="rk-pad" cx="-4.4" cy="-13.8" rx="2.2" ry="1.3"/>`)}
+      ${LIMB("rk-lf2", "M4.2,-33 L4.8,-22 L4.4,-14.4", `<ellipse class="rk-pad" cx="4.4" cy="-13.8" rx="2.2" ry="1.3"/>`)}
+      <path class="rk-head" d="M-9,-57 C-9.5,-63 -5.5,-66 0,-66 C5.5,-66 9.5,-63 9,-57 C8.6,-52.5 5,-50 0,-50 C-5,-50 -8.6,-52.5 -9,-57 Z"/>
       <path class="rk-ear rk-ear-l" d="${EAR_L}"/>
       <path class="rk-ear rk-ear-r" d="${EAR_R}"/>
-      ${LIMB("rk-lb1", "M-11.5,-11 L-15,-4.5 L-12.5,0.5", `<ellipse class="rk-pad" cx="-12.6" cy="1.2" rx="2.7" ry="1.7"/>`)}
-      ${LIMB("rk-lb2", "M11.5,-11 L15,-4.5 L12.5,0.5", `<ellipse class="rk-pad" cx="12.6" cy="1.2" rx="2.7" ry="1.7"/>`)}
-      <path class="rk-dog-body" d="M-16,-8 C-19.5,-16 -17.5,-26 -12.5,-33 C-9,-38.5 -5,-40.5 0,-40.5
-        C5,-40.5 9,-38.5 12.5,-33 C17.5,-26 19.5,-16 16,-8 L13.6,-4.4 L14.2,-6.4 L11,-3 L11.4,-5 L7.4,-2.6
-        C4.4,-2.8 2,-4 0,-5.5 C-2,-4 -4.4,-2.8 -7.4,-2.6 L-11.4,-5 L-11,-3 L-14.2,-6.4 L-13.6,-4.4 Z"/>
-      <path class="rk-dog-mantle" d="M-9.5,-35 C-12,-29 -11.5,-22 -7.5,-18 C-4,-15.5 4,-15.5 7.5,-18
-        C11.5,-22 12,-29 9.5,-35 C6.5,-38.6 -6.5,-38.6 -9.5,-35 Z"/>
-      <path class="rk-collar" d="M-7.5,-38.6 C-3,-36.6 3,-36.6 7.5,-38.6"/>
-      <g class="rk-tail"><path class="rk-tail-fill" d="M-2.6,-12 C-5.6,-6 -5,1 -1.5,7 L-0.4,5.4 L0.4,8.6 L1.6,6.6 L3,8
-        C4.6,3 5,-4 3,-12 C1,-13.4 -0.8,-13.4 -2.6,-12 Z"/></g>
+      ${LIMB("rk-lb1", "M-8.4,-25 L-10.4,-9.6 L-8.6,-4.4 L-9.2,0", `<ellipse class="rk-pad" cx="-9.2" cy="0.8" rx="2.7" ry="1.7"/>`)}
+      ${LIMB("rk-lb2", "M8.4,-25 L10.4,-9.6 L8.6,-4.4 L9.2,0", `<ellipse class="rk-pad" cx="9.2" cy="0.8" rx="2.7" ry="1.7"/>`)}
+      <path class="rk-dog-body" d="M-13,-26 C-15,-32 -13,-41 -8.6,-48 C-6,-52 -3,-53 0,-53 C3,-53 6,-52 8.6,-48
+        C13,-41 15,-32 13,-26 C12,-21.4 8,-19.8 5,-21.8 C3,-23.4 -3,-23.4 -5,-21.8 C-8,-19.8 -12,-21.4 -13,-26 Z"/>
+      <path class="rk-dog-mantle" d="M-5.8,-49 C-8,-43.4 -8.4,-37.6 -6.8,-33.4 C-3.6,-31.4 3.6,-31.4 6.8,-33.4
+        C8.4,-37.6 8,-43.4 5.8,-49 C3.2,-51.2 -3.2,-51.2 -5.8,-49 Z"/>
+      <path class="rk-collar" d="M-6.6,-50.8 C-2.6,-49.2 2.6,-49.2 6.6,-50.8"/>
+      <g class="rk-tail"><path class="rk-tail-fill" d="M-2.6,-25.4 C-5,-20.4 -4.6,-15.4 -1.6,-11 L-0.6,-12.4 L0.2,-9.8 L1.4,-11.6 L2.8,-10.6
+        C4.6,-14.6 4.8,-20 3,-25.4 C1,-26.8 -0.8,-26.8 -2.6,-25.4 Z"/></g>
     </g>`;
 
   /* the sploot: belly flat, both hind legs stretched straight back at you,
      pads up — the shape every shepherd owner knows */
   const DOG_SPLOOT = `
-    <g class="rk-sploot-in">
+    <g class="rk-sploot-in"><g transform="scale(0.86,1)">
       <path class="rk-head" d="M-10.5,-32 C-11,-38 -6.5,-41 0,-41 C6.5,-41 11,-38 10.5,-32 C10,-27.5 5.8,-25 0,-25 C-5.8,-25 -10,-27.5 -10.5,-32 Z"/>
       <path class="rk-ear" d="M-9.6,-34.6 C-12,-39.6 -14.4,-44.6 -15.8,-50 Q-16,-52.4 -13.8,-51.6 C-10,-48 -5.8,-44 -2.4,-40.6 C-5,-38.8 -7.4,-36.8 -9.6,-34.6 Z"/>
       <path class="rk-ear" d="M9.6,-34.6 C12,-39.6 14.4,-44.6 15.8,-50 Q16,-52.4 13.8,-51.6 C10,-48 5.8,-44 2.4,-40.6 C5,-38.8 7.4,-36.8 9.6,-34.6 Z"/>
@@ -268,32 +272,35 @@ window.Runner = (function () {
       <path class="rk-dog-mantle" d="M-10,-24.6 C-12.6,-19.6 -12,-15 -8,-12 C-4,-10 4,-10 8,-12 C12,-15 12.6,-19.6 10,-24.6 C6.6,-27.6 -6.6,-27.6 -10,-24.6 Z"/>
       <path class="rk-collar" d="M-7.5,-27.4 C-3,-25.6 3,-25.6 7.5,-27.4"/>
       <path class="rk-tail-fill" d="M-2.6,-8.4 C-5,-3 -4.6,2.6 -1.2,8 L0,6.6 L1,9.2 L2.2,7.4 L3.4,8.2 C4.6,4 4.8,-2 3,-8.4 C1,-9.8 -0.8,-9.8 -2.6,-8.4 Z"/>
-    </g>`;
+    </g></g>`;
 
   /* coming back to you: face on — big ears, the shepherd's dark forehead
      stripe and muzzle, tongue out, tail going */
   const DOG_FRONT = `
     <g class="rk-bob">
-      <g class="rk-front-tail"><path class="rk-tail-fill" d="M7,-24 C14,-27 19,-34 20.5,-42 C18.6,-41 16,-36.5 12.5,-33 C10.5,-30.5 8.6,-28.4 6.6,-27.6 Z"/></g>
-      ${LIMB("rk-lb1", "M-7.5,-19 L-8.5,0")}
-      ${LIMB("rk-lb2", "M7.5,-19 L8.5,0")}
-      <path class="rk-dog-body" d="M-15,-12 C-17,-26 -11,-36 0,-36 C11,-36 17,-26 15,-12 C9,-7 -9,-7 -15,-12 Z"/>
-      <path class="rk-dog-mantle" d="M-15,-22 C-15,-31 -9,-36 0,-36 C9,-36 15,-31 15,-22 C11,-28 6,-30 0,-30 C-6,-30 -11,-28 -15,-22 Z"/>
-      <path class="rk-face" d="M-11,-51 C-11.4,-58 -6.4,-62 0,-62 C6.4,-62 11.4,-58 11,-51 C10.6,-45 7,-40.5 3.6,-38.6 L-3.6,-38.6 C-7,-40.5 -10.6,-45 -11,-51 Z"/>
-      <path class="rk-ear" d="M-10.4,-55 C-12.4,-61 -14,-67 -14.6,-72.8 Q-14.6,-75.2 -12.4,-74.2 C-9,-70.6 -5.8,-66.6 -2.8,-61.8 C-5.6,-60 -8.2,-57.8 -10.4,-55 Z"/>
-      <path class="rk-ear" d="M10.4,-55 C12.4,-61 14,-67 14.6,-72.8 Q14.6,-75.2 12.4,-74.2 C9,-70.6 5.8,-66.6 2.8,-61.8 C5.6,-60 8.2,-57.8 10.4,-55 Z"/>
-      <path class="rk-ear-in" d="M-9.4,-58.4 C-10.8,-62.6 -12,-66.8 -12.4,-71 C-10,-68.4 -7.6,-65.2 -5.4,-62.2 C-6.8,-61.2 -8.2,-59.8 -9.4,-58.4 Z"/>
-      <path class="rk-ear-in" d="M9.4,-58.4 C10.8,-62.6 12,-66.8 12.4,-71 C10,-68.4 7.6,-65.2 5.4,-62.2 C6.8,-61.2 8.2,-59.8 9.4,-58.4 Z"/>
-      <path class="rk-dog-mantle" d="M-5,-60.8 C-2,-62.2 2,-62.2 5,-60.8 C3,-58.8 1.4,-56.2 0,-53.2 C-1.4,-56.2 -3,-58.8 -5,-60.8 Z"/>
-      <path class="rk-tongue" d="M-2.6,-41.6 C-3,-35.6 3,-35.6 2.6,-41.6 Z"/>
-      <path class="rk-mask" d="M-4.6,-49.4 C-5.2,-44.8 -3,-41.2 0,-41.2 C3,-41.2 5.2,-44.8 4.6,-49.4 C2.2,-48.2 -2.2,-48.2 -4.6,-49.4 Z"/>
-      <ellipse class="rk-eye-dk" cx="0" cy="-48.6" rx="2.9" ry="2.1"/>
-      <ellipse class="rk-nose-hi" cx="-0.9" cy="-49.2" rx="1" ry="0.6"/>
-      <circle class="rk-eye-dk" cx="-5" cy="-53.4" r="2.1"/>
-      <circle class="rk-eye-dk" cx="5" cy="-53.4" r="2.1"/>
-      <circle class="rk-nose-hi" cx="-4.4" cy="-54" r="0.7"/>
-      <circle class="rk-nose-hi" cx="5.6" cy="-54" r="0.7"/>
-      <path class="rk-collar" d="M-9,-37.4 C-4,-34.4 4,-34.4 9,-37.4"/>
+      <g transform="translate(0,-6)"><g class="rk-front-tail"><path class="rk-tail-fill" d="M7,-24 C14,-27 19,-34 20.5,-42 C18.6,-41 16,-36.5 12.5,-33 C10.5,-30.5 8.6,-28.4 6.6,-27.6 Z"/></g></g>
+      ${LIMB("rk-lb1", "M-6.6,-25 L-7.4,0")}
+      ${LIMB("rk-lb2", "M6.6,-25 L7.4,0")}
+      <path class="rk-dog-body" d="M-12,-18 C-14,-32 -9,-42 0,-42 C9,-42 14,-32 12,-18 C7,-13.4 -7,-13.4 -12,-18 Z"/>
+      <path class="rk-dog-mantle" d="M-12.4,-28 C-12.4,-37 -7.4,-42 0,-42 C7.4,-42 12.4,-37 12.4,-28 C9,-34 5,-36 0,-36 C-5,-36 -9,-34 -12.4,-28 Z"/>
+      <!-- the head, face and collar ride six units higher, on longer legs -->
+      <g transform="translate(0,-6)">
+        <path class="rk-face" d="M-11,-51 C-11.4,-58 -6.4,-62 0,-62 C6.4,-62 11.4,-58 11,-51 C10.6,-45 7,-40.5 3.6,-38.6 L-3.6,-38.6 C-7,-40.5 -10.6,-45 -11,-51 Z"/>
+        <path class="rk-ear" d="M-10.4,-55 C-12.4,-61 -14,-67 -14.6,-72.8 Q-14.6,-75.2 -12.4,-74.2 C-9,-70.6 -5.8,-66.6 -2.8,-61.8 C-5.6,-60 -8.2,-57.8 -10.4,-55 Z"/>
+        <path class="rk-ear" d="M10.4,-55 C12.4,-61 14,-67 14.6,-72.8 Q14.6,-75.2 12.4,-74.2 C9,-70.6 5.8,-66.6 2.8,-61.8 C5.6,-60 8.2,-57.8 10.4,-55 Z"/>
+        <path class="rk-ear-in" d="M-9.4,-58.4 C-10.8,-62.6 -12,-66.8 -12.4,-71 C-10,-68.4 -7.6,-65.2 -5.4,-62.2 C-6.8,-61.2 -8.2,-59.8 -9.4,-58.4 Z"/>
+        <path class="rk-ear-in" d="M9.4,-58.4 C10.8,-62.6 12,-66.8 12.4,-71 C10,-68.4 7.6,-65.2 5.4,-62.2 C6.8,-61.2 8.2,-59.8 9.4,-58.4 Z"/>
+        <path class="rk-dog-mantle" d="M-5,-60.8 C-2,-62.2 2,-62.2 5,-60.8 C3,-58.8 1.4,-56.2 0,-53.2 C-1.4,-56.2 -3,-58.8 -5,-60.8 Z"/>
+        <path class="rk-tongue" d="M-2.6,-41.6 C-3,-35.6 3,-35.6 2.6,-41.6 Z"/>
+        <path class="rk-mask" d="M-4.6,-49.4 C-5.2,-44.8 -3,-41.2 0,-41.2 C3,-41.2 5.2,-44.8 4.6,-49.4 C2.2,-48.2 -2.2,-48.2 -4.6,-49.4 Z"/>
+        <ellipse class="rk-eye-dk" cx="0" cy="-48.6" rx="2.9" ry="2.1"/>
+        <ellipse class="rk-nose-hi" cx="-0.9" cy="-49.2" rx="1" ry="0.6"/>
+        <circle class="rk-eye-dk" cx="-5" cy="-53.4" r="2.1"/>
+        <circle class="rk-eye-dk" cx="5" cy="-53.4" r="2.1"/>
+        <circle class="rk-nose-hi" cx="-4.4" cy="-54" r="0.7"/>
+        <circle class="rk-nose-hi" cx="5.6" cy="-54" r="0.7"/>
+        <path class="rk-collar" d="M-9,-37.4 C-4,-34.4 4,-34.4 9,-37.4"/>
+      </g>
     </g>`;
 
   /* Side on, facing right. The big tail curling up over the back is the
@@ -447,7 +454,7 @@ window.Runner = (function () {
         <g id="rkObs"></g>
         <g id="rkSigns"></g>
         <g id="rkSquirrel">${SQUIRREL}</g>
-        <ellipse id="rkShadow" class="rk-shadow" cx="0" cy="0" rx="17" ry="4.6"/>
+        <ellipse id="rkShadow" class="rk-shadow" cx="0" cy="0" rx="15.5" ry="4.2"/>
         <g id="rkDust" class="rk-dust">
           <circle r="4" style="--dx:-16px;--dy:-5px"/><circle r="3.2" style="--dx:15px;--dy:-6px"/>
           <circle r="2.6" style="--dx:-7px;--dy:-10px"/><circle r="3" style="--dx:8px;--dy:-11px"/>

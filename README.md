@@ -149,18 +149,22 @@ The knobs are `STAGGER_MS` and the `.ph` transition in
 
 ## Felix in the runner
 
-`DOG_RUN` in [runner.js](runner.js) is Felix seen from behind. Earlier versions
-drew him standing tall and narrow — an upright egg with a head on — and read as
-a cat or a penguin. The fix was the camera, not the features: it sits above and
-behind him looking down onto his back, so a running shepherd from there is squat
-and wide. Two pale haunches with fluffy breeches, the black saddle running away
-up the screen, the head beyond the shoulders (which hide its bottom), big broad
-ears, the bushy tail hanging between the hind legs, and the hind paws kicking up
-with their pads showing. He gallops — body bob, hind legs tucking a beat apart,
-front legs reaching, ears bouncing — all on one clock that speeds up with him.
-He has a shadow, which stays on the ground when he jumps, and kicks up dust
-when he lands. Splooting, both hind legs stretch back at you, pads up; coming
-home he's face on, ears up, tongue out.
+`DOG_RUN` in [runner.js](runner.js) is Felix seen from behind and a little
+above. Two earlier versions went wrong in opposite directions: tall and narrow,
+he read as a penguin or a cat; squat and wide with his belly on the ground and
+stubby legs out the sides, he read as a beetle or a short-legged little dog.
+What makes him a shepherd from behind is that he's up on his legs. There's
+daylight under his belly, the hind legs are long (thigh, hock, paw) and the
+front legs show through the gap between them, their feet higher up the screen
+because they're further away. The back narrows to the shoulders and widens to
+two haunches, the black saddle runs down the middle with pale flanks either
+side, the head sits beyond the shoulders under tall ears, and the bushy tail
+hangs between the haunches and stops short of the ground so the gap stays open.
+He gallops (body bob, hind legs tucking a beat apart, front legs reaching, ears
+bouncing) all on one clock that speeds up with him. He has a shadow, which stays
+on the ground when he jumps, and kicks up dust when he lands. Splooting, both
+hind legs stretch back at you, pads up; coming home he's face on and up on the
+same long legs, ears up, tongue out.
 
 ## The runner's world
 
