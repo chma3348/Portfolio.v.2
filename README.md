@@ -881,5 +881,6 @@ The "Powered by Netlify" badge is switched off in the project's settings.
 | `alps.js` | the mountain ranges behind the ski run (fetched with `ski.js`) |
 | `photos.js` | **your details and the photo manifest** — the file you'll edit |
 | `photos/` | web-sized copies of your photographs |
+| `fonts/` | the two typefaces (Kalam, Special Elite), hosted here so the page never waits on Google's servers; declared at the top of `styles.css`, preloaded in `index.html`, cached for a year |
 | `dev-server.py` | local preview server with caching off (not deployed) |
 | `PRODUCT.md` | design brief / project context |
