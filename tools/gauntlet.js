@@ -69,6 +69,7 @@ async function page({ w = 1280, h = 800, phone = false, reduced = false, cpu = 1
   };
   const send = (method, params = {}) => new Promise((a, b) => { pend.set(++id, [a, b]); ws.send(JSON.stringify({ id, method, params })); });
   for (const d of ["Page", "Runtime", "Network", "Performance"]) await send(d + ".enable");
+  await send("Network.setBlockedURLs", { urls: ["*gc.zgo.at*", "*goatcounter.com*"] });   // pointed at the live site, this isn't a visitor
   await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: phone ? 3 : 1, mobile: phone });
   if (phone) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduced ? "reduce" : "no-preference" }] });
@@ -153,7 +154,7 @@ timed("load: first visit, phone on 4G", async () => {
   const kb = Math.round([...p.reqs.values()].reduce((a, r) => a + r.bytes, 0) / 1024);
   note("first paint / shift / long tasks / requests", { ...m, kb, n: p.reqs.size });
   ok(m.cls < 0.05, "nothing jumps while loading", m.cls);
-  ok(![...p.reqs.values()].some((r) => !r.url.startsWith(BASE) && !r.url.startsWith("data:")), "no outside servers");
+  ok(![...p.reqs.values()].some((r) => !r.url.startsWith(BASE) && !r.url.startsWith("data:") && !/gc\.zgo\.at/.test(r.url)), "no outside servers (but the visitor counter)");
   ok(!p.errors.length, "no errors", p.errors); await p.close();
 });
 test("gallery: opening on 4G", async () => {
