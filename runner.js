@@ -36,6 +36,8 @@ window.Runner = (function () {
   const rand = (a, b) => a + Math.random() * (b - a);
   const TAU = Math.PI * 2;
   const TOUCH = matchMedia("(pointer: coarse)");
+  const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
+  const buzz = (p) => { if (window.buzz) window.buzz(p); };      // game.js's; Android only
 
   /* ---------- the view ---------- */
 
@@ -50,7 +52,14 @@ window.Runner = (function () {
 
   const JUMP_MS = 620, JUMP_LIFT = 26;
   const DUCK_MS = 560;
+  /* Forgiveness, the thing that makes a runner feel like it's on your side.
+     A press that comes a little early is kept and used the moment he can act
+     on it; down in mid-air drops him straight into the sploot; up during a
+     sploot gets him up and over. All three used to be thrown away, and a
+     swallowed press at the log reads as the game's mistake, not yours. */
+  const EARLY = 0.20, DROP_S = 0.085;
   const STAND_H = 16, DUCK_H = 7;
+  const OB_LINGER = 26;                 // how far past him an obstacle is still drawn
   const LOG = { y0: 0, y1: 11 };
   const BRANCH = { y0: 13, y1: 34 };
 
@@ -58,9 +67,9 @@ window.Runner = (function () {
      Each stage adds exactly one new thing, so there's always a stretch
      to learn it on before the next arrives. */
   const PHASES = [
-    { until: 620,  straight: [420, 620], logs: false, branches: false },  // to ~155m
-    { until: 1500, straight: [290, 450], logs: false, branches: false },  // to ~375m
-    { until: 2700, straight: [270, 420], logs: true,  branches: false, gap: [290, 420] },
+    { until: 620,  straight: [380, 520], logs: false, branches: false },  // to ~155m
+    { until: 1500, straight: [330, 470], logs: true,  branches: false, gap: [330, 460] },  // to ~375m
+    { until: 2700, straight: [300, 440], logs: true,  branches: true,  gap: [280, 400] },  // to ~675m
     { until: 4300, straight: [235, 370], logs: true,  branches: true,  gap: [225, 330] },
   ];
   function phaseAt(s) {
@@ -72,6 +81,14 @@ window.Runner = (function () {
       gap: [lerp(210, 125, d), lerp(310, 175, d)],
     };
   }
+
+  /* ---------- bones ----------
+     Something to want as well as things to avoid. A string of them hangs in
+     the arc of a jump, over a log or over nothing at all, so there's a
+     reason to jump from the first few metres, and the best line through a
+     log is the one that collects the lot. Fill the meter and he gets the
+     zoomies: a few seconds flat out, through logs, branches and corners. */
+  const BONE_R = 9, ZOOM_AT = 12, ZOOM_S = 4.2, ZOOM_SPEED = 0.55;
 
   const STEP = 7, CORNER_R = 44;
   const INTRO_MS = 2700, OVER_WAIT_MS = 3000, RECALL_MS = 2600;
@@ -97,6 +114,9 @@ window.Runner = (function () {
   let pS = 0, prevS = 0, speed = SPEED_0;
   let px = 0, pz = 0, pth = 0, camX = 0, camZ = 0, camYaw = 0;
   let jumpT = -1, duckT = -1;
+  let dropT = -1, dropFrom = 0, early = null, earlyT = 0;   // see EARLY
+  let bones = [], boneN = 0, meter = 0, zoomT = 0, zoomK = 0, graceT = 0;
+  let dip = 0, dipV = 0, squash = 0, cardT = -1, lastFlag = 0;
   let squirrel = { s: 0, off: 0, gone: false };
   let onExit = null, trees = [], marks = [], overTimer = 0;
   const TREE_N = 46, TREE_GAP = 19;      // the woods, either side
@@ -126,14 +146,29 @@ window.Runner = (function () {
       track.push({ x: endX, z: endZ, th: endTh, s: endS });
     }
     const ph = phaseAt(startS);
-    if (clear || (!ph.logs && !ph.branches)) return;
+    if (clear || (!ph.logs && !ph.branches)) {
+      // nothing to dodge: a string or two to jump for
+      if (startS > 0 && len > 260) {
+        const mid = startS + len * 0.5;
+        if (len > 400 && Math.random() < 0.6) { boneArc(mid - 95); boneArc(mid + 95); } else boneArc(mid);
+      }
+      return;
+    }
     let at = startS + 120;
     const stop = endS - 110;                 // never crowd the corner itself
     while (at < stop) {
       const kind = ph.branches && Math.random() < 0.45 ? "branch" : "log";
       obstacles.push({ s: at, kind, passed: false });
+      if (Math.random() < 0.6) { if (kind === "log") boneArc(at); else for (const d of [-14, 0, 14]) addBone(at + d, 4); }
       at += rand(ph.gap[0], ph.gap[1]);
     }
+  }
+
+  const addBone = (s, y) => bones.push({ s, y, got: 0 });
+  // the shape of a jump centred here, at the speed he'll be doing by then
+  function boneArc(s) {
+    const v = lerp(SPEED_0, SPEED_TOP, Math.min(1, s / SPEED_OVER)), len = v * JUMP_MS / 1000;
+    for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) addBone(s + (u - 0.5) * len, JUMP_LIFT * Math.sin(Math.PI * u) + 8);
   }
 
   function addCorner(dir) {
@@ -151,6 +186,9 @@ window.Runner = (function () {
 
   let sinceBreather = 0;
   function extend() {
+    // what's behind him is done with
+    if (bones.length > 90) bones = bones.filter((b) => b.s > pS - 60);
+    if (obstacles.length > 40) obstacles = obstacles.filter((o) => o.s > pS - 60);
     while (endS < pS + SEE_AHEAD + 800) {
       const ph = phaseAt(endS);
       /* Once it's ramping, drop in an empty stretch now and then. Not as long
@@ -172,7 +210,7 @@ window.Runner = (function () {
   let pbEl = null, pbMark = 0, pbBeaten = false;
 
   function resetTrack() {
-    track = []; corners = []; obstacles = []; ci = 0; sinceBreather = 0;
+    track = []; corners = []; obstacles = []; bones = []; ci = 0; sinceBreather = 0;
     endX = endZ = endTh = endS = 0;
     track.push({ x: 0, z: 0, th: 0, s: 0 });
     addStraight(560);                        // the squirrel chase happens here
@@ -207,7 +245,7 @@ window.Runner = (function () {
     if (zc < NEAR) return null;
     return {
       x: cx + ((dx * fz - dz * fx) / zc) * FOCAL,
-      y: horizonY + ((CAM_HEIGHT - (wy || 0)) / zc) * FOCAL,
+      y: horizonY + ((CAM_HEIGHT + dip - (wy || 0)) / zc) * FOCAL,
       s: FOCAL / zc,
     };
   }
@@ -273,6 +311,8 @@ window.Runner = (function () {
       <path class="rk-collar" d="M-7.5,-27.4 C-3,-25.6 3,-25.6 7.5,-27.4"/>
       <path class="rk-tail-fill" d="M-2.6,-8.4 C-5,-3 -4.6,2.6 -1.2,8 L0,6.6 L1,9.2 L2.2,7.4 L3.4,8.2 C4.6,4 4.8,-2 3,-8.4 C1,-9.8 -0.8,-9.8 -2.6,-8.4 Z"/>
     </g></g>`;
+
+  const BONE = "M-5,-2 C-5.6,-5.4 -10,-5.2 -9.8,-2 C-12.4,-1.2 -12.4,2 -9.8,2.6 C-9.6,5.6 -5.6,5.4 -5,2.2 L5,2.2 C5.6,5.4 9.6,5.6 9.8,2.6 C12.4,2 12.4,-1.2 9.8,-2 C10,-5.2 5.6,-5.4 5,-2 Z";
 
   /* coming back to you: face on — big ears, the shepherd's dark forehead
      stripe and muzzle, tongue out, tail going */
@@ -453,6 +493,8 @@ window.Runner = (function () {
         <g id="rkTrees"></g>
         <g id="rkObs"></g>
         <g id="rkSigns"></g>
+        <g id="rkBest1" class="rk-flag" style="display:none"><path class="rk-ink rk-thick" d="M0,0 L0,-58"/><path class="rk-flag-cloth" d="M0,-58 L34,-49 L0,-38 Z"/><text x="0" y="-66" text-anchor="middle">best</text></g>
+        <g id="rkBones"></g>
         <g id="rkSquirrel">${SQUIRREL}</g>
         <ellipse id="rkShadow" class="rk-shadow" cx="0" cy="0" rx="15.5" ry="4.2"/>
         <g id="rkDust" class="rk-dust">
@@ -462,9 +504,13 @@ window.Runner = (function () {
         <g id="rkDog">${DOG_RUN}</g>
         <g id="rkDogSploot">${DOG_SPLOOT}</g>
         <g id="rkDogFront">${DOG_FRONT}</g>
+        <g id="rkObsNear"></g>
+        <path id="rkShards" class="rk-shards"/>
+        <path id="rkRush" class="rk-rush"/>
       </svg>
       <p class="rk-dist"><span id="rkDist">0</span> m</p>
       <p class="rk-pb" id="rkPB" hidden></p>
+      <p class="rk-bones" aria-hidden="true"><svg viewBox="-13 -7 26 14"><path d="${BONE}"/></svg><span id="rkBoneN">0</span><i class="rk-meter"><b id="rkMeter"></b></i></p>
       <button class="rk-quit" id="rkQuit" aria-label="Call Felix back and return to the map">esc</button>
       <p class="rk-shout" id="rkShout" hidden></p>
       <p class="rk-tip" id="rkTip" hidden></p>
@@ -485,10 +531,11 @@ window.Runner = (function () {
     Lr = {
       far: $("#rkFar", root), back: $("#rkBack", root), trail: $("#rkTrail", root),
       edgeL: $("#rkEdgeL", root), edgeR: $("#rkEdgeR", root), mid: $("#rkMid", root),
-      trees: $("#rkTrees", root), obs: $("#rkObs", root), signs: $("#rkSigns", root),
+      trees: $("#rkTrees", root), obs: $("#rkObs", root), obsNear: $("#rkObsNear", root), signs: $("#rkSigns", root),
       dog: $("#rkDog", root), sploot: $("#rkDogSploot", root), front: $("#rkDogFront", root),
       sq: $("#rkSquirrel", root), shout: $("#rkShout", root), tip: $("#rkTip", root),
-      bar: $("#rkTimerBar", root),
+      bar: $("#rkTimerBar", root), bones: $("#rkBones", root), boneN: $("#rkBoneN", root), meter: $("#rkMeter", root),
+      flag: $("#rkBest1", root), shards: $("#rkShards", root), rush: $("#rkRush", root),
       shadow: $("#rkShadow", root), dust: $("#rkDust", root),
       tufts: $("#rkTufts", root), tuftsFar: $("#rkTuftsFar", root), pebbles: $("#rkPebbles", root),
       // everything that keeps time with his stride, so it all speeds up together
@@ -503,6 +550,7 @@ window.Runner = (function () {
       Lr.trees.prepend(g);
       trees.push({ el: g, s: 0, side: 1, off: 0, ok: true });
     }
+    for (let i = 0; i < 16; i++) Lr.bones.appendChild(ns("path", { class: "rk-bone", d: BONE, style: "display:none" }));
     for (let i = 0; i < MARK_N; i++) marks.push({ s: 0, off: 0, kind: 0 });
     for (let i = 0; i < 4; i++) {
       const g = ns("g", { class: "rk-sign" });
@@ -512,7 +560,8 @@ window.Runner = (function () {
       g.style.display = "none";
       Lr.signs.appendChild(g);
     }
-    for (let i = 0; i < 6; i++) {
+    // six up the trail, and two for the ones he has just cleared (see draw)
+    for (let i = 0; i < 8; i++) {
       const g = ns("g", { class: "rk-obst" });
       g.innerHTML = `
         <g class="ob-log">
@@ -528,7 +577,7 @@ window.Runner = (function () {
           <path class="br-fol-base"/><path class="br-fol"/>
         </g>`;
       g.style.display = "none";
-      Lr.obs.appendChild(g);
+      (i < 6 ? Lr.obs : Lr.obsNear).appendChild(g);
     }
 
     $("#rkQuit", root).addEventListener("click", () => startRecall());
@@ -541,13 +590,29 @@ window.Runner = (function () {
     }
   }
 
+  /* The camera's numbers (FOCAL, CAM_BACK, CAM_HEIGHT) are in pixels, and put
+     Felix's feet 352px below the horizon whatever the screen. On anything
+     under about 600px tall (a small phone, any phone on its side) that was
+     off the bottom: paws missing, or only his ears showing. So a short
+     screen gets a page MIN_H tall to draw on, scaled down to fit; the
+     picture is the same one, smaller. */
+  const MIN_H = 700;
+  let farT = 0;
   function measure() {
     const r = root.getBoundingClientRect();
-    W = Math.max(320, Math.round(r.width));
-    H = Math.max(360, Math.round(r.height));
+    const w = Math.max(320, Math.round(r.width)), h = Math.max(360, Math.round(r.height));
+    const k = h < MIN_H ? MIN_H / h : 1;
+    W = Math.round(w * k); H = Math.round(h * k);
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     cx = W / 2; horizonY = H * 0.40;
-    drawFar();
+    // the skyline strip is laid out in the same page units, so it scales too
+    Lr.back.style.cssText = k === 1 ? ""
+      : `right:auto;bottom:auto;width:${W}px;height:${H}px;transform-origin:0 0;transform:scale(${(1 / k).toFixed(5)})`;
+    /* the ranges are the costly part (20-odd ms and half a megabyte of
+       markup): once the window has stopped moving, not on every event of a
+       drag */
+    clearTimeout(farT);
+    farT = setTimeout(drawFar, 140);
   }
 
   /* The skyline is the ski game's own ranges (alps.js), as a strip exactly
@@ -556,8 +621,11 @@ window.Runner = (function () {
      zigzag never did. It lives in its own <svg> moved by a CSS transform,
      so turning composites instead of repainting every peak. Until alps.js
      has arrived, the old pencil zigzag stands in. */
-  let band = null, bandP = 0, bandK = 1, bandX0 = 0, bandTx = NaN;
+  let band = null, bandP = 0, bandK = 1, bandX0 = 0, bandTx = NaN, bandFor = "";
   function drawFar() {
+    clearTimeout(farT);
+    // same page, same ranges: a second run doesn't draw them again
+    if (band && bandFor === W + "x" + H) { placeBand(); return; }
     Lr.far.replaceChildren();
     Lr.back.replaceChildren();
     band = null; bandTx = NaN;
@@ -579,6 +647,7 @@ window.Runner = (function () {
       band.innerHTML = `<g class="sk-alp-far" transform="translate(0,${F1(-H * 0.035 / bandK)})">${b.layers.far}</g>`
         + `<g class="sk-alp-mid">${b.layers.mid}</g><g class="sk-alp-near">${b.layers.near}</g>`;
       Lr.back.appendChild(band);
+      bandFor = W + "x" + H;
       placeBand();
       return;
     }
@@ -638,7 +707,12 @@ window.Runner = (function () {
   function reset() {
     resetTrack();
     pS = prevS = 0; speed = 0;
-    jumpT = duckT = -1;
+    jumpT = duckT = dropT = -1; early = null;
+    boneN = meter = 0; zoomT = zoomK = graceT = 0;
+    dip = dipV = squash = 0; cardT = -1; lastFlag = 0;
+    shoutT = 0; shards = []; Lr.shards.setAttribute("d", "");
+    root.classList.remove("rk-zoom", "rk-hit");
+    showBones();
     squirrel = { s: 90, off: 0, gone: false, fade: 1 };
     const a = trackAt(0);
     px = a.x; pz = a.z; pth = a.th;
@@ -675,15 +749,41 @@ window.Runner = (function () {
     if (mode !== "run") return;
     const c = corners[ci];
     if (!c || c.taken || pS < c.s - windowIn()) return;
-    if (dir === c.dir) c.taken = true; else finish("wrong way");
+    if (dir === c.dir) { c.taken = true; buzz(10); }
+    /* with the zoomies on, corners take themselves, so a press meant for the
+       one that just went by lands on the next: never a wrong turn */
+    else if (zoomT <= 0 && graceT <= 0) finish("wrong way");
   }
-  function jump() { if (mode === "run" && jumpT < 0 && duckT < 0) jumpT = 0; }
-  function duck() { if (mode === "run" && duckT < 0 && jumpT < 0) duckT = 0; }
+  function jump() {
+    if (mode !== "run") return;
+    if (jumpT >= 0 || dropT >= 0) { early = jump; earlyT = EARLY; return; }
+    duckT = -1; jumpT = 0; early = null; squash = 0.5; buzz(8);
+  }
+  function duck() {
+    if (mode !== "run") return;
+    if (dropT >= 0) return;
+    if (jumpT >= 0) { dropFrom = lift(); dropT = 0; jumpT = -1; early = null; buzz(8); return; }
+    if (duckT >= 0) { early = duck; earlyT = EARLY; return; }
+    duckT = 0; early = null; buzz(8);
+  }
 
   function onKey(e) {
     // leave the browser's own shortcuts alone (Cmd+S, Ctrl+A...)
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "Escape") { startRecall(); return; }
+    /* Esc is ours while the run is up: the second press ends the game inside
+       this very handler, and without preventDefault the same keystroke went on
+       to the map, which (no game running any more) opened Contents. A held
+       Esc is still one press. */
+    if (e.key === "Escape") { e.preventDefault(); if (!e.repeat) startRecall(); return; }
+    /* on the "go again" card the jump keys take the offer, after a beat so
+       the press that was meant for the log doesn't skip the card */
+    if (mode === "over") {
+      if (/^Arrow|^Enter$| $|^[wasdWASD]$/.test(e.key)) e.preventDefault();
+      if (/^(Enter| |ArrowUp|w|W)$/.test(e.key) && !e.repeat && modeT > 0.6) {
+        clearTimeout(overTimer); reset();
+      }
+      return;
+    }
     /* a held key auto-repeats; one press is one action, or holding an arrow
        through a corner turns again at the next one and calls it wrong way */
     if (e.repeat) { if (/^Arrow| $|^[wasdWASD]$/.test(e.key)) e.preventDefault(); return; }
@@ -730,8 +830,47 @@ window.Runner = (function () {
 
   /* ---------- frame ---------- */
 
-  const lift = () => jumpT < 0 ? 0
+  const lift = () => dropT >= 0 ? dropFrom * (1 - Math.pow(clamp(dropT / DROP_S, 0, 1), 2)) : jumpT < 0 ? 0
     : JUMP_LIFT * Math.sin(Math.PI * clamp(jumpT / (JUMP_MS / 1000), 0, 1));
+  /* A jump or a sploot runs its course whatever happens to the run. They
+     used to advance only while running, so catching a branch (always in
+     mid-air) left him hanging above his shadow for the whole of the card,
+     then dropped him to the ground in one frame when he was called back. */
+  function airborne(dt) {
+    if (jumpT >= 0) { jumpT += dt; if (jumpT > JUMP_MS / 1000) { jumpT = -1; if (mode !== "recall") touch(); } }
+    if (dropT >= 0) { dropT += dt; if (dropT > DROP_S) { dropT = -1; if (mode === "run") duckT = 0; if (mode !== "recall") touch(); } }
+    if (duckT >= 0) { duckT += dt; if (duckT > DUCK_MS / 1000) duckT = -1; }
+    if (early) {
+      earlyT -= dt;
+      if (earlyT <= 0 || mode !== "run") early = null;
+      else if (jumpT < 0 && dropT < 0 && (duckT < 0 || early === jump)) early();   // up gets him out of a sploot
+    }
+  }
+  // paws down: dust, a give in the legs, and the camera takes the weight
+  function touch() { poof(); squash = -1; dipV -= 34; buzz(7); }
+
+  function showBones() {
+    Lr.boneN.textContent = boneN;
+    Lr.meter.style.transform = `scaleX(${(zoomT > 0 ? zoomT / ZOOM_S : meter / ZOOM_AT).toFixed(3)})`;
+  }
+  function collect(low, high) {
+    for (const b of bones) {
+      if (b.got || b.s > pS || b.s <= prevS) continue;
+      if (b.y + BONE_R < low || b.y - BONE_R > high) continue;
+      b.got = modeT; boneN++; buzz(5);
+      if (zoomT <= 0 && ++meter >= ZOOM_AT) {
+        meter = 0; zoomT = ZOOM_S;
+        root.classList.add("rk-zoom"); shout("zoomies!", 1.3); buzz([20, 40, 20, 40, 40]);
+      }
+      if (boneN >= 4 && tipT <= 0 && !coming("log") && !coming("branch")) say("bones", "fill the bone meter and he gets the zoomies", 3);
+      showBones();
+    }
+  }
+  let shoutT = 0, puffT = 0;
+  function shout(text, secs) {
+    Lr.shout.textContent = text; Lr.shout.hidden = false; shoutT = secs;
+    if (!REDUCED.matches) Lr.shout.animate([{ scale: 0.6, opacity: 0 }, { scale: 1.12, opacity: 1, offset: 0.55 }, { scale: 1, opacity: 1 }], { duration: 260, easing: "ease-out" });
+  }
 
   /* Teach each control the first time it's actually needed, rather than
      dumping the lot on a title card nobody reads. */
@@ -743,30 +882,25 @@ window.Runner = (function () {
     Lr.tip.hidden = false;
     tipT = secs;
   }
+  const coming = (kind) => !taught[kind] && obstacles.some(
+    (o) => !o.passed && o.kind === kind && o.s - pS > 40 && o.s - pS < SEE_AHEAD);
   function teach() {
-    if (tipT > 0) return;
     if (taught.log && taught.branch) return;   // all taught: stop scanning the obstacles
     const sw = TOUCH.matches;   // thumbs get swipe words, not key glyphs
+    /* the thing coming at you outranks whatever tip is still up: waiting its
+       turn, "jump the log" arrived along with the log */
+    if (coming("log")) { say("log", sw ? "swipe up to jump the log" : "↑ to jump the log", 3.2); return; }
+    if (coming("branch")) { say("branch", sw ? "swipe down to sploot under the branch" : "↓ to sploot under the branch", 3.4); return; }
+    if (tipT > 0) return;
     // the whole scheme up front, then each one again when it first matters
     if (!taught.all) {
-      say("all", sw ? "swipe ← → corners · ↑ jump · ↓ sploot"
+      say("all", sw ? "swipe ← → corners\n↑ jump · ↓ sploot"
                     : "← → corners · ↑ jump · ↓ sploot", 4);
       return;
     }
     if (!taught.corner) {
       say("corner", sw ? "swipe ← or → to take the corners"
                        : "← → to take the corners", 3.2);
-      return;
-    }
-    const soon = (kind) => obstacles.some(
-      (o) => !o.passed && o.kind === kind && o.s - pS > 40 && o.s - pS < SEE_AHEAD);
-    if (soon("log")) {
-      say("log", sw ? "swipe up to jump the log" : "↑ to jump the log", 3.2);
-      return;
-    }
-    if (soon("branch")) {
-      say("branch", sw ? "swipe down to sploot under the branch"
-                       : "↓ to sploot under the branch", 3.4);
     }
   }
 
@@ -787,24 +921,34 @@ window.Runner = (function () {
       squirrel.fade = clamp(1 - (t - 0.45) / 0.5, 0, 1);
       if (t >= 1) { squirrel.gone = true; Lr.shout.hidden = true; setMode("run"); }
     } else if (mode === "run") {
-      speed = lerp(SPEED_0, SPEED_TOP, Math.min(1, pS / SPEED_OVER));
+      if (zoomT > 0) {
+        zoomT -= dt; showBones();
+        if ((puffT -= dt) <= 0) { puffT = 0.2; if (jumpT < 0) poof(); }
+        if (zoomT <= 0) { root.classList.remove("rk-zoom"); graceT = 0.7; }
+      } else if (graceT > 0) graceT -= dt;
+      const wild = zoomT > 0 || graceT > 0;       // nothing stops him, and a beat after to find your feet
+      zoomK += ((zoomT > 0 ? 1 : 0) - zoomK) * Math.min(1, dt * 5);
+      speed = lerp(SPEED_0, SPEED_TOP, Math.min(1, pS / SPEED_OVER)) * (1 + ZOOM_SPEED * zoomK);
       prevS = pS; pS += speed * dt;
       extend();
-      if (jumpT >= 0) { jumpT += dt; if (jumpT > JUMP_MS / 1000) { jumpT = -1; poof(); } }
-      if (duckT >= 0) { duckT += dt; if (duckT > DUCK_MS / 1000) duckT = -1; }
+      airborne(dt);
 
       teach();
 
       const c = corners[ci];
+      if (c && wild && !c.taken && pS > c.s - 10) c.taken = true;
       if (c) { if (c.taken) ci++; else if (pS > c.s + 12) finish("missed the turn"); }
 
       if (mode === "run") {
         const low = lift(), high = low + (duckT >= 0 ? DUCK_H : STAND_H);
+        collect(low, high);
         for (const o of obstacles) {
           if (o.passed || o.s <= prevS || o.s > pS) continue;
           o.passed = true;
           const band = o.kind === "log" ? LOG : BRANCH;
           if (high > band.y0 && low < band.y1) {
+            if (wild) { o.burst = true; throwShards(12, 620); buzz(22); dipV -= 26; continue; }
+            o.hit = true;
             finish(o.kind === "log" ? "clipped a log" : "caught a branch");
             break;
           }
@@ -812,25 +956,40 @@ window.Runner = (function () {
       }
       const metresNow = Math.floor(pS / 4);
       if (distEl.textContent !== String(metresNow)) distEl.textContent = metresNow;
+      const flag = Math.floor(metresNow / 250);
+      if (flag > lastFlag) { lastFlag = flag; if (shoutT <= 0) { shout(`${flag * 250} m!`, 1.1); buzz(12); } }
       if (pbMark > 0 && !pbBeaten && metresNow > pbMark) {
         pbBeaten = true;                        // once, not every frame
+        shout("new best!", 1.4); buzz([12, 40, 24]);
         pbEl.textContent = "new best!";
         pbEl.classList.add("rk-pb-hit");
       }
+    } else if (mode === "over") {
+      airborne(dt);
+      zoomK += (0 - zoomK) * Math.min(1, dt * 5);
+      if (cardT >= 0) { cardT -= dt; if (cardT < 0) showCard(); }
     } else if (mode === "recall") {
+      airborne(dt);
       const t = clamp(modeT / (RECALL_MS / 1000), 0, 1);
       if (t >= 1) { quit(); return; }
     }
 
+    if (shoutT > 0 && mode !== "recall") { shoutT -= dt; if (shoutT <= 0) Lr.shout.hidden = true; }
+    squash += (0 - squash) * Math.min(1, dt * 11);
+    if (!REDUCED.matches) {           // a spring under the camera, only ever a nudge
+      dipV += (-dip * 420 - dipV * 26) * dt; dip += dipV * dt;
+    }
     if (mode !== "recall") {
+      const camBack = CAM_BACK + 13 * zoomK;
       const a = trackAt(pS);
       px = a.x; pz = a.z; pth = a.th;
       camYaw += wrapAngle(pth - camYaw) * Math.min(1, dt / CAM_SWING);
-      camX = px - Math.sin(camYaw) * CAM_BACK;
-      camZ = pz - Math.cos(camYaw) * CAM_BACK;
+      camX = px - Math.sin(camYaw) * camBack;
+      camZ = pz - Math.cos(camYaw) * camBack;
     }
 
     draw();
+    drawShards(dt); drawRush();
     raf = requestAnimationFrame(tick);
   }
 
@@ -871,10 +1030,12 @@ window.Runner = (function () {
     const [tl, tr] = span(o.s, band.y1);
     if (!bl || !br || !tl || !tr) { el.style.display = "none"; return false; }
     el.style.display = "";
-    el.setAttribute("class", "rk-obst rk-obst-" + o.kind);
     const isLog = o.kind === "log";
-    el.querySelector(".ob-log").style.display = isLog ? "" : "none";
-    el.querySelector(".ob-branch").style.display = isLog ? "none" : "";
+    // looked up once: this was a dozen searches per obstacle per frame
+    const part = el._part || (el._part = {});
+    const q = (c) => part[c] || (part[c] = el.querySelector(c));
+    q(".ob-log").style.display = isLog ? "" : "none";
+    q(".ob-branch").style.display = isLog ? "none" : "";
 
     // the log's axis runs across the trail; "up" is the band's own height
     const A = midP(bl, tl), B = midP(br, tr);       // the two ends
@@ -883,7 +1044,6 @@ window.Runner = (function () {
     const ax = (B.x - A.x) / alongLen, ay = (B.y - A.y) / alongLen;
 
     if (isLog) {
-      const q = el.querySelector.bind(el);
       // trunk body, with the top bowed so it reads round rather than boxy
       const midTop = { x: (tl.x + tr.x) / 2 + upx * 0.22, y: (tl.y + tr.y) / 2 + upy * 0.22 };
       q(".log-body").setAttribute("d",
@@ -904,7 +1064,6 @@ window.Runner = (function () {
       q(".log-grain").setAttribute("d", g);
       q(".log-grain").setAttribute("stroke-width", Math.max(0.8, alongLen * 0.012).toFixed(1));
     } else {
-      const q = el.querySelector.bind(el);
       // the limb comes in off a tree at one side and thins as it reaches over
       const side = (Math.floor(o.s) % 2) ? 1 : -1;
       const root = side > 0 ? lerpP(A, B, 1.08) : lerpP(A, B, -0.08);
@@ -967,6 +1126,79 @@ window.Runner = (function () {
     return true;
   }
 
+  function drawBones() {
+    const els = Lr.bones.children;
+    let k = 0;
+    for (const b of bones) {
+      const ahead = b.s - pS;
+      if (ahead > 330 || k >= els.length) break;
+      let p, grow = 1, fade = clamp((330 - ahead) / 90, 0, 1);
+      if (b.got) {                               // caught: a quick swell, up and gone
+        const t = (modeT - b.got) / 0.26;
+        if (t > 1 || t < 0) continue;
+        p = project(px, pz, b.y + 16 * t); grow = 1 + t * 0.4; fade = 1 - t;
+      } else {
+        if (ahead < 0) continue;
+        const a = trackAt(b.s);
+        p = project(a.x, a.z, b.y);
+      }
+      if (!p) continue;
+      const el = els[k++];
+      el.style.display = "";
+      el.setAttribute("transform", `translate(${P(p)}) scale(${(p.s * 0.25 * grow).toFixed(3)}) rotate(${(-18 + Math.sin(modeT * 4 + b.s) * 12).toFixed(1)})`);
+      el.style.opacity = fade.toFixed(2);
+      el.classList.toggle("rk-got", !!b.got);
+    }
+    for (; k < els.length; k++) els[k].style.display = "none";
+  }
+
+  // your best, planted beside the trail where you left it
+  function drawFlag() {
+    const s = pbMark * 4, ahead = s - pS;
+    let p = null;
+    if (pbMark >= 60 && ahead > -40 && ahead < SEE_AHEAD) {
+      const a = trackAt(s), off = HALF_W + 7;
+      p = project(a.x + Math.cos(a.th) * off, a.z - Math.sin(a.th) * off, 0);
+    }
+    Lr.flag.style.display = p ? "" : "none";
+    if (p) Lr.flag.setAttribute("transform", `translate(${P(p)}) scale(${(p.s * 0.34).toFixed(3)})`);
+  }
+
+  /* Splinters off anything he goes through, and the knock when he hits
+     something for real. One path for the lot, thrown in screen space. */
+  let shards = [];
+  function throwShards(n, up) {
+    const g = project(px, pz, 10);
+    if (!g || REDUCED.matches) return;
+    for (let i = 0; i < n; i++) shards.push({ x: g.x + rand(-50, 50), y: g.y + rand(-14, 14), vx: rand(-420, 420), vy: -rand(0.4, 1) * up,
+      a: rand(0, 6), w: rand(-14, 14), l: rand(7, 20), h: rand(2.5, 6), t: 0 });
+  }
+  function drawShards(dt) {
+    if (!shards.length) { if (shards.on) { shards.on = false; Lr.shards.setAttribute("d", ""); } return; }
+    let d = "";
+    for (const q of shards) {
+      q.t += dt; q.vy += 1500 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.a += q.w * dt;
+      const c = Math.cos(q.a), n = Math.sin(q.a), X = (u, v) => `${F1(q.x + u * c - v * n)},${F1(q.y + u * n + v * c)}`;
+      d += `M${X(-q.l, -q.h)}L${X(q.l, -q.h * 0.6)}L${X(q.l * 0.8, q.h)}L${X(-q.l, q.h)}Z`;
+    }
+    shards = shards.filter((q) => q.t < 0.8 && q.y < H + 30);
+    shards.on = true;
+    Lr.shards.setAttribute("d", d);
+  }
+  // the edges of the picture streaking past, only with the zoomies
+  function drawRush() {
+    if (zoomK < 0.03 || REDUCED.matches) { if (Lr.rush.style.opacity !== "0") { Lr.rush.style.opacity = "0"; } return; }
+    let d = "";
+    const R = Math.hypot(W, H) / 2;
+    for (let i = 0; i < 18; i++) {
+      const a = i / 18 * TAU + wob(i, 0.25), t = (modeT * (1.7 + wob(i + 3, 0.9)) + wob(i + 9, 1)) % 1;
+      const r0 = R * (0.62 + t * 0.55), r1 = r0 + R * (0.06 + t * 0.16), c = Math.cos(a), n = Math.sin(a) * 0.85;
+      d += `M${F1(cx + c * r0)},${F1(H * 0.52 + n * r0)}L${F1(cx + c * r1)},${F1(H * 0.52 + n * r1)}`;
+    }
+    Lr.rush.setAttribute("d", d);
+    Lr.rush.style.opacity = (zoomK * 0.55).toFixed(2);
+  }
+
   function draw() {
     const pts = (arr) => arr.map(P).join(" L");
 
@@ -984,15 +1216,26 @@ window.Runner = (function () {
     }
     Lr.mid.setAttribute("d", mid.length > 1 ? `M${pts(mid)}` : "");
 
-    const obEls = Lr.obs.children;
-    let oi = 0;
+    /* An obstacle used to vanish in the frame Felix reached it: a log four
+       hundred pixels wide at his feet, gone, and after a crash the thing he
+       hit wasn't in the picture. Now it carries on towards the camera for a
+       moment, drawn over him (it's nearer than he is) and thinning out as
+       it goes, so it leaves the frame rather than blinking off. */
+    const obEls = Lr.obs.children, nearEls = Lr.obsNear.children;
+    let oi = 0, ni = 0;
     for (const o of obstacles) {
-      if (oi >= obEls.length) break;
       const ahead = o.s - pS;
-      if (o.passed || ahead < 2 || ahead > SEE_AHEAD) continue;
-      if (drawObstacle(obEls[oi], o)) oi++;
+      if (ahead > SEE_AHEAD) break;                 // laid in order: nothing nearer after this
+      if (ahead <= -OB_LINGER || o.burst) continue;
+      if (ahead >= 0) {
+        if (oi < obEls.length && drawObstacle(obEls[oi], o)) { obEls[oi].style.opacity = ""; oi++; }
+      } else if (ni < nearEls.length && drawObstacle(nearEls[ni], o)) {
+        nearEls[ni].style.opacity = o.hit ? "" : (1 + ahead / OB_LINGER).toFixed(2);
+        ni++;
+      }
     }
     for (; oi < obEls.length; oi++) obEls[oi].style.display = "none";
+    for (; ni < nearEls.length; ni++) nearEls[ni].style.display = "none";
 
     const sEls = Lr.signs.children;
     let si = 0;
@@ -1014,6 +1257,8 @@ window.Runner = (function () {
     for (; si < sEls.length; si++) sEls[si].style.display = "none";
 
     placeBand();
+    drawBones();
+    drawFlag();
 
     for (let i = 0; i < trees.length; i++) {
       const t = trees[i];
@@ -1093,15 +1338,18 @@ window.Runner = (function () {
       const mid = on ? on.x : cx;
       const x = goingOn ? lerp(recallX0, mid, ease) : mid;
       const s = FOCAL / zc, gy = horizonY + (CAM_HEIGHT / zc) * FOCAL;
+      // called back in mid-air (esc during a jump), he comes down first
       (goingOn ? Lr.dog : Lr.front).setAttribute("transform",
-        `translate(${x.toFixed(1)},${gy.toFixed(1)}) scale(${(s * 0.24).toFixed(3)})`);
+        `translate(${x.toFixed(1)},${(gy - lift() * s).toFixed(1)}) scale(${(s * 0.24).toFixed(3)})`);
       Lr.shadow.setAttribute("transform", `translate(${x.toFixed(1)},${gy.toFixed(1)}) scale(${(s * 0.24).toFixed(3)})`);
       Lr.shadow.style.opacity = "";
       setCadence(goingOn ? 230 : 150);
     } else {
       const shown = ducking ? Lr.sploot : Lr.dog;
       const pd = project(px, pz, lift()), gd = project(px, pz, 0);
-      if (pd) shown.setAttribute("transform", `translate(${P(pd)}) scale(${(pd.s * 0.24).toFixed(3)})`);
+      // stretches as he springs, gives as he lands
+      const k = pd ? pd.s * 0.24 : 0, sq = REDUCED.matches ? 0 : squash;
+      if (pd) shown.setAttribute("transform", `translate(${P(pd)}) scale(${(k * (1 - 0.09 * sq)).toFixed(3)},${(k * (1 + 0.12 * sq)).toFixed(3)})`);
       else shown.style.display = "none";
       // his shadow stays on the ground, shrinking and fading as he leaves it
       if (gd) {
@@ -1109,7 +1357,7 @@ window.Runner = (function () {
         Lr.shadow.setAttribute("transform", `translate(${P(gd)}) scale(${(gd.s * 0.24 * (1 - up * 0.3)).toFixed(3)})`);
         Lr.shadow.style.opacity = (1 - up * 0.55).toFixed(2);
       }
-      setCadence(clamp(330 - (speed - SPEED_0) * 0.55, 165, 330));
+      setCadence(clamp(330 - (speed - SPEED_0) * 0.55, zoomT > 0 ? 125 : 165, 330));
     }
   }
 
@@ -1135,22 +1383,36 @@ window.Runner = (function () {
     if (mode !== "run") return;
     setMode("over");
     root.classList.add("rk-done");
+    root.classList.remove("rk-zoom");
+    early = null; Lr.shout.hidden = true; shoutT = 0; Lr.tip.hidden = true; tipT = 0;
+    dipV -= 95; buzz([50, 40, 20]);
+    if (/log|branch/.test(why)) throwShards(8, 480);
+    // a beat to see what happened before the card covers it
+    cardT = REDUCED.matches ? 0.1 : 0.45;
 
+    const { metres, best, isBest } = bank();
+
+    $("#rkWhy", root).textContent = why;
+    $("#rkFinal", root).textContent = metres;
+    $("#rkBest", root).textContent = (isBest && metres > 0 ? "a new best" : `best ${best} m`) + (boneN ? ` · ${boneN} bone${boneN > 1 ? "s" : ""}` : "");
+  }
+
+  function bank() {
     const metres = Math.floor(pS / 4);
     let best = 0;
     try { best = parseInt(localStorage.getItem("fieldnotes-run-best") || "0", 10) || 0; } catch (_) {}
     const isBest = metres > best;
     if (isBest) { best = metres; try { localStorage.setItem("fieldnotes-run-best", String(best)); } catch (_) {} }
+    if (typeof window.onRunFinished === "function") window.onRunFinished(best);
+    return { metres, best, isBest };
+  }
 
-    $("#rkWhy", root).textContent = why;
-    $("#rkFinal", root).textContent = metres;
-    $("#rkBest", root).textContent = isBest && metres > 0 ? "a new best" : `best ${best} m`;
+  function showCard() {
     overBox.hidden = false;
     Lr.bar.style.animation = "none";
     void Lr.bar.offsetWidth;
     Lr.bar.style.animation = `rk-drain ${OVER_WAIT_MS}ms linear forwards`;
 
-    if (typeof window.onRunFinished === "function") window.onRunFinished(best);
     overTimer = setTimeout(() => startRecall(), OVER_WAIT_MS);
   }
 
@@ -1159,6 +1421,12 @@ window.Runner = (function () {
     clearTimeout(overTimer);
     if (mode === "recall") { quit(); return; }   // esc again skips the walk-back
     overBox.hidden = true;
+    if (mode === "run") bank();         // walked away from a new best: it still counts
+    cardT = -1; early = null; dip = dipV = squash = 0; zoomT = zoomK = graceT = 0;
+    tipT = 0; Lr.tip.hidden = true;
+    root.classList.remove("rk-zoom");
+    root.classList.remove("rk-done");   // it freezes his legs for the card; he trots back
+    duckT = -1;                         // and gets up, if he was down
     Lr.shout.hidden = false;
     Lr.shout.textContent = "Felix! here, boy!";
     /* Take the baton from wherever he actually is — mid-corner he won't be
@@ -1173,6 +1441,7 @@ window.Runner = (function () {
   function quit() {
     cancelAnimationFrame(raf); raf = 0;
     clearTimeout(overTimer);
+    clearTimeout(farT);
     mode = "idle";
     overBox.hidden = true;
     Lr.shout.hidden = true;
@@ -1194,6 +1463,7 @@ window.Runner = (function () {
     root.hidden = false;
     document.body.classList.add("running-game");
     measure();
+    drawFar();
     addEventListener("keydown", onKey, true);
     root.addEventListener("touchstart", onTouchStart, { passive: true });
     /* passive:false so preventDefault actually blocks the browser's own
@@ -1220,19 +1490,21 @@ window.Runner = (function () {
 
   return {
     start, best, KEEPSAKE_AT: 250,
-    _dbg: () => ({ mode, modeT, pS, speed, corners, obstacles, ci, phase: phaseAt(pS), windowIn: windowIn(), jumpT, duckT }),
+    _dbg: () => ({ mode, modeT, pS, speed, corners, obstacles, ci, phase: phaseAt(pS), windowIn: windowIn(), jumpT, duckT, dropT, bones, boneN, meter, zoomT }),
+    _zoom: () => { meter = ZOOM_AT - 1; bones.push({ s: pS + 6, y: 8, got: 0 }); bones.sort((a, b) => a.s - b.s); },
     _phaseAt: phaseAt,
     /* Build a whole track offline and hand back its layout. Used to check the
-       shape of a long run without having to survive one. */
+       shape of a long run without having to survive one. (It trims what's
+       behind him as it goes, so the first stretch of a long one is gone.) */
     _genTo(units) {
-      const save = { track, corners, obstacles, endX, endZ, endTh, endS, ci, sinceBreather, pS };
+      const save = { track, corners, obstacles, bones, endX, endZ, endTh, endS, ci, sinceBreather, pS };
       resetTrack();
       while (endS < units) { pS = endS - 600; extend(); }
       const out = {
         corners: corners.map((c) => ({ s: Math.round(c.s), dir: c.dir })),
         obstacles: obstacles.map((o) => ({ s: Math.round(o.s), kind: o.kind })),
       };
-      ({ track, corners, obstacles, endX, endZ, endTh, endS, ci, sinceBreather, pS } = save);
+      ({ track, corners, obstacles, bones, endX, endZ, endTh, endS, ci, sinceBreather, pS } = save);
       return out;
     },
   };

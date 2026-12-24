@@ -58,7 +58,7 @@
      game.js passes it on to everything it loads later). Without it a browser
      can keep the old page from its cache and fetch the new scripts, and the
      map never starts. -->
-<link rel="stylesheet" href="styles.css?v=20261211a">
+<link rel="stylesheet" href="styles.css?v=20261223c">
 </head>
 <body>
 <!-- night mode before the first paint, not after game.js — or a returning
@@ -80,6 +80,10 @@
   </ul>
 </nav>
 <noscript>
+  <style>
+    .site-nav { position: static; transform: none; }
+    .stage, .hud > * { opacity: 1; translate: none; }
+  </style>
   <p class="noscript-note">This portfolio is normally a little walkable map. Without JavaScript
   you get the plain menu above instead. The photographs are worth it either way.</p>
 </noscript>
@@ -117,8 +121,8 @@
 </div>
 
 <!-- thumps in once you've been everywhere -->
-<div class="done-stamp" id="doneStamp" role="status" aria-live="polite">
-  <svg viewBox="0 0 240 240" aria-hidden="true">
+<div class="done-stamp" id="doneStamp" aria-hidden="true">
+  <svg viewBox="0 0 240 240">
     <circle cx="120" cy="120" r="104" fill="none" stroke="currentColor" stroke-width="7" stroke-dasharray="13 11"/>
     <circle cx="120" cy="120" r="92" fill="none" stroke="currentColor" stroke-width="3"/>
     <text x="120" y="102" text-anchor="middle">FIELD TRIP</text>
@@ -126,6 +130,8 @@
     <text class="ds-sub" x="120" y="177" text-anchor="middle">every page walked</text>
   </svg>
 </div>
+<!-- the same news in words (the stamp is hidden from screen readers until it shows, and is a drawing) -->
+<p class="visually-hidden" id="doneSay" role="status"></p>
 
 <main>
   <h1 class="visually-hidden">Chris Manning: landscape, travel and portrait photography</h1>
@@ -673,7 +679,7 @@
     </button>
     <h2 id="ttl-about">About me</h2>
     <figure class="polaroid">
-      <img id="aboutPhoto" alt="" loading="lazy">
+      <img id="aboutPhoto" alt="" decoding="async">
       <figcaption id="aboutCaption"></figcaption>
     </figure>
     <p>I’m Chris. I grew up in Colorado, but I’ve spent most of the years since
@@ -801,8 +807,8 @@
   </button>
 </dialog>
 
-<script src="photos.js?v=20261211a"></script>
+<script src="photos.js?v=20261223c"></script>
 <!-- the games are fetched on demand — see loadGame() in game.js -->
-<script src="game.js?v=20261211a"></script>
+<script src="game.js?v=20261223c"></script>
 </body>
 </html>

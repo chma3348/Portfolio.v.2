@@ -43,6 +43,7 @@ window.Ski = (function () {
   const TAU = Math.PI * 2;
   const TOUCH = matchMedia("(pointer: coarse)");
   const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
+  const buzz = (p) => { if (window.buzz) window.buzz(p); };      // game.js's; Android only
 
   /* ---------- the view ----------
      The viewBox honours the real aspect ratio. Clamping width against a
@@ -365,6 +366,8 @@ window.Ski = (function () {
 
   function onLand(f, off) {
     lastOff = off; lastLandAir = airT;
+    // the weight of it: nothing for a ripple, a proper thud off a big one
+    if (f > 0) buzz([16, 45, 12 + 8 * f]); else if (airT > 0.3) buzz(Math.min(30, Math.round(airT * 18)));
     stats.bigAir = Math.max(stats.bigAir, airT);
     if (f > 0) { stats.flips += f; stats.maxFlip = Math.max(stats.maxFlip, f); }
     if (flightGap) { stats.gaps++; flightGap = false; }
@@ -381,6 +384,7 @@ window.Ski = (function () {
       score += pts; banked += pts;
       if (combo > 0) comboT = COMBO_HOLD;     // a clean landing keeps the chain alive
       floatText(x, y - 70, "perfect!", true);
+      buzz([10, 30, 10, 30, 22]);
       puff(10, 190, 160);
     }
   }
@@ -405,6 +409,7 @@ window.Ski = (function () {
         score += pts; banked += pts;
         if (combo > 0) comboT = COMBO_HOLD;
         floatText(x, y - 64, "close call!", true);
+        buzz([6, 25, 6]);
       }
     }
     prevX = x;
@@ -414,7 +419,10 @@ window.Ski = (function () {
 
     // snowflakes: a hop's worth strung over clean stretches, and the line
     // through every crevasse and big-air jump
-    while (nextFlakeX < x + VW * zoom + 700) {
+    /* never past what's been built: zoomed out on a big air this looked
+       beyond the terrain's leading edge, read a previous lap's ground there
+       and hung those flakes in the sky */
+    while (nextFlakeX < Math.min(x + VW * zoom + 700, cur.x - 600)) {
       const base = nextFlakeX;
       nextFlakeX += 900 + Math.random() * 700;
       if (base < 400) continue;
@@ -423,9 +431,10 @@ window.Ski = (function () {
       if (clean) for (const r of rocks) if (r.x > base - 120 && r.x < base + 520) { clean = false; break; }
       if (clean) for (const m of megas) if (Math.abs(m.x - base) < 900) { clean = false; break; }
       if (!clean) continue;
+      const set = { n: 4, got: 0 };
       for (let k = 1; k <= 4; k++) {
         const u = k / 5, px = base + 420 * u;
-        flakes.push({ x: px, y: groundAt(px) - 58 - 4 * 52 * u * (1 - u), got: false });   // a hop's height: you have to jump for them
+        flakes.push({ x: px, y: groundAt(px) - 58 - 4 * 52 * u * (1 - u), got: false, set });   // a hop's height: you have to jump for them
       }
     }
     for (const m of marks) {
@@ -433,19 +442,20 @@ window.Ski = (function () {
       m.flaked = true;
       const s = slopeAt(m.x - 4), th = Math.atan(s), c = Math.cos(th), sn = Math.sin(th);
       const nx = sn * NORMAL_MIX, ny = -c * NORMAL_MIX - (1 - NORMAL_MIX), len = Math.hypot(nx, ny) || 1;
+      const gapSet = { n: 4, got: 0 };
       const v = 580, vxx = v * c + (nx / len) * JUMP_V, vyy = v * sn + (ny / len) * JUMP_V;
       for (let k = 1; k <= 4; k++) {
         const t = ((m.gap * (0.15 + 0.2 * k)) / vxx);
-        flakes.push({ x: m.x + vxx * t, y: m.y + vyy * t + 0.5 * G * t * t - 22, got: false });
+        flakes.push({ x: m.x + vxx * t, y: m.y + vyy * t + 0.5 * G * t * t - 22, got: false, set: gapSet });
       }
     }
     for (const m of megas) {
       if (m.flaked) continue;
       m.flaked = true;
-      const th = Math.atan(slopeAt(m.x - 4)), v = 640;
+      const th = Math.atan(slopeAt(m.x - 4)), v = 640, airSet = { n: 5, got: 0 };
       for (let k = 1; k <= 5; k++) {
         const t = 0.14 * k;
-        flakes.push({ x: m.x + v * Math.cos(th) * t, y: groundAt(m.x) + v * Math.sin(th) * t + 0.5 * G * t * t - 22, got: false });
+        flakes.push({ x: m.x + v * Math.cos(th) * t, y: groundAt(m.x) + v * Math.sin(th) * t + 0.5 * G * t * t - 22, got: false, set: airSet });
       }
     }
     for (const fl of flakes) {
@@ -455,7 +465,16 @@ window.Ski = (function () {
         stats.flakes++;
         const pts = 25 * Math.max(1, combo);
         score += pts; banked += pts;
-        floatText(fl.x, fl.y - 18, "+" + pts, false);
+        buzz(4);
+        /* the whole string is worth more than its flakes, and keeps the
+           chain alive: a reason to pick the line, not just to be near it */
+        if (++fl.set.got === fl.set.n) {
+          const all = 100 * Math.max(1, combo);
+          score += all; banked += all;
+          if (combo > 0) comboT = COMBO_HOLD;
+          floatText(fl.x, fl.y - 30, "clean sweep!", true);
+          buzz([6, 24, 6, 24, 14]);
+        } else floatText(fl.x, fl.y - 18, "+" + pts, false);
       }
     }
     if (flakes.length > 80) flakes = flakes.filter((f) => f.x > camX - 200);
@@ -505,7 +524,7 @@ window.Ski = (function () {
         av.gap = AV_GAP_IN + (AV_GAP_HOLD - AV_GAP_IN) * e;
         if (k >= 1) {
           av.phase = "hold"; av.t = 0;
-          L.alert.textContent = "it's speeding up \u2014 land flips to pull away!";
+          L.alert.textContent = "it's speeding up: land flips to pull away!";
         }
       } else if (av.phase === "hold") {
         if (av.t >= AV_HOLD) { av.phase = "chase"; av.t = 0; L.alert.hidden = true; }
@@ -514,6 +533,7 @@ window.Ski = (function () {
         const ramp = Math.min(1, av.t / 1.0);
         av.gap -= (AV_CREEP - AV_PUSH * Math.min(combo, 4)) * ramp * dt;
         av.gap = Math.min(av.gap, 760);
+        if ((rumbleT -= dt) <= 0) { rumbleT = 0.42; if (av.gap < 240) buzz(Math.round(8 + 30 * (1 - av.gap / 240))); }
         if (av.gap <= 4) { av.phase = "bury"; av.t = 0; crash("buried by an avalanche"); }
         else if (av.t >= AV_CHASE) {
           av.phase = "fade"; av.t = 0;
@@ -1327,7 +1347,9 @@ window.Ski = (function () {
     // the opening: a near-flat shelf off the lift that tips over
     knot(120, 0.10); knot(160, 0.24); knot(200, 0.34); knot(240, 0.32);
     bake();
-    ensure(2600);
+    /* far enough for the summit's pulled-back view (1.6x) on the widest
+       screens: at 32:9 it looked past what a flat 2600 had built */
+    ensure(Math.max(2600, VW * 1.6 + 700));
   }
 
   /* ============================================================
@@ -1352,7 +1374,7 @@ window.Ski = (function () {
   function leaveSnow(th, jv) {
     vx = speed * Math.cos(th);
     vy = speed * Math.sin(th);
-    if (jv) pop(th, jv);
+    if (jv) { pop(th, jv); buzz(8); }
     state = "air"; airT = 0; spun = 0; spinW = 0;
     launchSpeed = Math.hypot(vx, vy);
     coyote = jv ? 0 : COYOTE;
@@ -1583,7 +1605,7 @@ window.Ski = (function () {
     } else felixY = groundAt(felixX);
     if (t >= 1) { plan0 = 0; dropIn(); }
   }
-  let plan0 = 0;
+  let plan0 = 0, railTick = 0, freezeT = 0, rumbleT = 0;
 
   function mountRail(r, ry) {
     onRail = r; railDist = 0;
@@ -1591,6 +1613,7 @@ window.Ski = (function () {
     y = ry;
     ang = Math.atan2(r.y1 - r.y0, r.x1 - r.x0);
     spun = 0; spinW = 0; flipArmed = false;
+    railTick = 0;
     say("grinding", Math.max(1, combo));
   }
 
@@ -1623,6 +1646,7 @@ window.Ski = (function () {
     speed = clamp(speed, SPEED_MIN, comboCeil());
     const step = speed * Math.cos(th) * dt;
     x += step; railDist += Math.abs(step);
+    if (railDist >= railTick) { railTick += 62; buzz(5); }      // the posts going by under your skis
     ang = th;
     comboT = COMBO_HOLD;               // grinding holds the chain open
     if (buffer > 0) { buffer = 0; flipArmed = held; return leaveRail(jumpImpulse()); }
@@ -1691,9 +1715,12 @@ window.Ski = (function () {
   function crash(why) {
     if (mode !== "ride") return;
     state = "crashed";
+    freezeT = REDUCED.matches ? 0 : 0.085;      // the instant of it holds, then he goes
+    buzz([60, 40, 25]);
     combo = 0; comboT = 0;
     L.meterWrap.hidden = true; L.mult.hidden = true;
-    endKind = why === "into the crevasse" ? "crevasse" : /avalanche/.test(why) ? "buried" : "slide";
+    // caught over a hole there's no snow to be buried in: down he goes
+    endKind = why === "into the crevasse" || (/avalanche/.test(why) && overGap(x)) ? "crevasse" : /avalanche/.test(why) ? "buried" : "slide";
     beginSettle(endKind === "crevasse" ? "hole" : endKind === "buried" ? "buried" : "slide", () => finish(why));
   }
 
@@ -1730,6 +1757,8 @@ window.Ski = (function () {
          once it has, all that's left is a heap of snow with his skis
          sticking out of it. */
       speed = 0;
+      // caught in the air, he comes down with it rather than hanging there
+      { const gy = groundAt(x); if (y < gy) { vy = Math.min(VY_MAX, vy + G * dt); y = Math.min(gy, y + vy * dt); } }
       if (!buried && k > 0.35) {
         buried = true; moundX = x; moundScale = 1;
         puff(14, 160, 200);
@@ -1886,7 +1915,10 @@ window.Ski = (function () {
     /* No bail on BUTTON: the quit chip is the only focusable thing in here,
        so bailing on it took the entire one-button scheme away from anyone
        who had tabbed to it — Escape included. */
-    if (e.key === "Escape") { e.preventDefault(); leaveRun(); return; }
+    /* a HELD Esc is one press: its repeats used to count as fresh ones and
+       skip stop, walk-back and exit in turn, the last landing on the map
+       and opening Contents */
+    if (e.key === "Escape") { e.preventDefault(); if (!e.repeat) leaveRun(); return; }
     if (e.metaKey || e.ctrlKey || e.altKey) return;     // the browser's shortcuts, not a jump
     if (!JUMP_KEY(e.key)) return;
     e.preventDefault();
@@ -2251,6 +2283,9 @@ window.Ski = (function () {
       g.style.display = "none";
       L.signs.appendChild(g);
     }
+    L.flag = ns("g", { class: "sk-flag", style: "display:none" });
+    L.flag.innerHTML = `<path class="sk-ink sk-thick" d="M0,0 L0,-62"/><path class="sk-flag-cloth" d="M0,-62 L34,-53 L0,-42 Z"/><text x="0" y="-70" text-anchor="middle">best</text>`;
+    L.signs.parentNode.insertBefore(L.flag, L.signs);
     for (let i = 0; i < 8; i++) {
       const t = ns("text", { class: "sk-float", "text-anchor": "middle" });
       t.style.display = "none";
@@ -2464,6 +2499,13 @@ window.Ski = (function () {
       si++;
     }
     for (; si < sEls.length; si++) sEls[si].style.display = "none";
+
+    // your best, planted where you left it (just short of it, if that's a hole)
+    let fx = pbMark * 20;
+    const flagUp = pbMark >= 60 && fx > x0 && fx < x1 && fx < cur.x - 200;
+    if (flagUp) for (let k = 0; k < 60 && overGap(fx); k++) fx -= 20;
+    L.flag.style.display = flagUp ? "" : "none";
+    if (flagUp) L.flag.setAttribute("transform", `translate(${P(SX(fx), SY(groundAt(fx)))})`);
 
     /* Rails, drawn as a piste fence: posts down to the snow and a bar across
        the top. The bar is exactly the line the collision test uses. */
@@ -2879,6 +2921,7 @@ window.Ski = (function () {
   }
 
   function step(dt) {
+    if (freezeT > 0) { freezeT -= dt; dt *= 0.06; }
     modeT += dt;
     if (tipT > 0) { tipT -= dt; if (tipT <= 0) L.tip.hidden = true; }
     if (labelT > 0) { labelT -= dt; if (labelT <= 0) L.combo.hidden = true; }
@@ -2955,6 +2998,8 @@ window.Ski = (function () {
       dropStep(dt);
     } else if (mode === "settle") {
       settleStep(dt);
+    } else if (mode === "over") {
+      felixFollow(dt);     // he finishes the bound he was in and pulls up beside you
     } else if (mode === "veil") {
       /* Out through the cloud bank the run opened from, and the map opens
          out of it on the other side. Falls back to whitening to paper if
@@ -3098,6 +3143,7 @@ window.Ski = (function () {
     clearTimeout(overTimer);
     if (mode === "recall") { quit(); return; }
     overBox.hidden = true;
+    root.classList.remove("sk-done");   // it holds Felix's legs still for the card
     const kind = endKind;
     let lipX = null;
     side = 1;

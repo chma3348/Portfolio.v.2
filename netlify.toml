@@ -40,10 +40,49 @@
   status = 404
   force = true
 [[redirects]]
+  from = "/tools/*"
+  to = "/"
+  status = 404
+  force = true
+[[redirects]]
   from = "/.gitignore"
   to = "/"
   status = 404
   force = true
+
+# Addresses people might type or guess: each goes to that page of the map.
+# Anything else unknown gets 404.html, in the site's own hand, rather than
+# Netlify's stock page.
+[[redirects]]
+  from = "/about"
+  to = "/#/about"
+  status = 301
+[[redirects]]
+  from = "/contact"
+  to = "/#/contact"
+  status = 301
+[[redirects]]
+  from = "/peaks"
+  to = "/#/peaks"
+  status = 301
+[[redirects]]
+  from = "/journeys"
+  to = "/#/journeys"
+  status = 301
+[[redirects]]
+  from = "/portraits"
+  to = "/#/portraits"
+  status = 301
+
+# Standard protective headers. Nothing here restricts what the site itself
+# loads (its own files, and the GoatCounter visit counter).
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
 # The page, scripts and styles are re-checked on every visit (Netlify's own
 # default), so a deploy can never leave a browser running half-old code. The

@@ -136,7 +136,7 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 .skip-link:focus { transform: translateY(0); }
 
 .site-nav {
-  position: fixed; inset: auto auto 0 0; z-index: var(--z-hud);
+  position: fixed; inset: auto auto 0 0; z-index: calc(var(--z-hud) + 1);   /* over the hint chip in the same corner */
   transform: translateY(110%);
 }
 .site-nav:focus-within {
@@ -684,6 +684,9 @@ body.loaded .hud > * { opacity: 1; translate: 0 0; }
 body.loaded .brand-chip   { transition: opacity var(--t-slow) ease 250ms, translate var(--t-slow) var(--ease-out-quint) 250ms, rotate var(--t-med) var(--ease-out-quint); }
 body.loaded .hint-chip    { transition: opacity var(--t-slow) ease 420ms, translate var(--t-slow) var(--ease-out-quint) 420ms; }
 body.loaded .compass-chip { transition: opacity var(--t-slow) ease 560ms, translate var(--t-slow) var(--ease-out-quint) 560ms, box-shadow var(--t-fast) ease; }
+/* the entrance's delay is for the entrance: left on, a hover lifted half a
+   second late and a click never pressed in at all */
+body.loaded .compass-chip:is(:hover, :active, :focus-visible) { transition-delay: 0s; transition-duration: var(--t-fast); }
 body.loaded .hint-chip.hidden {
   opacity: 0; translate: 0 10px;
   transition: opacity var(--t-slow) ease, translate var(--t-slow) var(--ease-out-quint);
@@ -694,10 +697,16 @@ body.loaded .hint-chip.hidden {
    ============================================================ */
 
 dialog { border: none; padding: 0; color: var(--ink); }
-dialog::backdrop { background: oklch(0.16 0.01 285 / 0.5); backdrop-filter: blur(3px); }
+dialog::backdrop { background: oklch(0.16 0.01 285 / 0.5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 /* the full-screen ones cover the map entirely: a blur nobody can see, still
    being recomputed under them every frame the map animates */
-.gallery-dlg::backdrop, .lightbox::backdrop { backdrop-filter: none; }
+.gallery-dlg::backdrop, .lightbox::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* and the map's own loops (Felix's tail, the walk cycle, his zzz) have
+   nobody watching while a gallery or the viewer covers them */
+/* (a class, set in themeColor(). As body:has(dialog[open]) it was tidier, and
+   made the browser re-check the whole page on every frame of both games:
+   more than half of what each frame cost) */
+body.covered :is(#dog, #hiker) * { animation-play-state: paused; }
 
 .page-dlg[open] { animation: dlg-in var(--t-med) var(--ease-out-quint); }
 @keyframes dlg-in {
@@ -740,7 +749,7 @@ dialog::backdrop { background: oklch(0.16 0.01 285 / 0.5); backdrop-filter: blur
   border-radius: 14px 10px 16px 9px / 10px 15px 9px 14px;
   box-shadow: 0 24px 70px oklch(0 0 0 / 0.45);
   rotate: -0.5deg;
-  width: min(660px, 94vw);
+  width: min(660px, 100%);   /* of the dialog's padded box: 94vw plus its padding came to 102vw */
   padding: clamp(28px, 6vw, 56px);
 }
 
@@ -782,12 +791,15 @@ dialog::backdrop { background: oklch(0.16 0.01 285 / 0.5); backdrop-filter: blur
   transition: rotate var(--t-med) var(--ease-out-quint), scale var(--t-med) var(--ease-out-quint);
 }
 .polaroid:hover { rotate: 0.6deg; scale: 1.02; }
-.polaroid img { aspect-ratio: 1 / 1; object-fit: cover; }
-.polaroid figcaption { font-family: var(--hand); text-align: center; font-size: 0.95rem; margin-top: 7px; color: var(--ink-muted); }
+/* width as well as shape, or it's 0x0 until the file lands and the text jumps */
+.polaroid img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; background: oklch(0.93 0.004 250); }
+/* the card is white in both palettes, so its caption is ink in both: the night
+   palette's pale grey on white was 2.5:1 */
+.polaroid figcaption { font-family: var(--hand); text-align: center; font-size: 0.95rem; margin-top: 7px; color: oklch(0.45 0.012 270); }
 
 /* ---- postcard (contact) ---- */
 
-.postcard { display: grid; grid-template-columns: 1.15fr 1fr; gap: clamp(20px, 4vw, 40px); width: min(820px, 94vw); }
+.postcard { display: grid; grid-template-columns: 1.15fr 1fr; gap: clamp(20px, 4vw, 40px); width: min(820px, 100%); }
 .pc-write > p { margin-bottom: var(--sp-4); }
 
 .btn-mail {
@@ -816,7 +828,7 @@ dialog::backdrop { background: oklch(0.16 0.01 285 / 0.5); backdrop-filter: blur
 #contactForm input,
 #contactForm textarea {
   width: 100%;
-  font: inherit; font-size: 0.95rem;
+  font: inherit; font-size: max(16px, 0.95rem);   /* under 16px, iPhones zoom the page on focus and leave it zoomed */
   color: var(--ink);
   background: oklch(1 0 0 / 0.5);
   border: none;
@@ -862,7 +874,7 @@ body.night #contactForm textarea:focus { background: oklch(1 0 0 / 0.12); }
 .captcha label { display: block; font-size: 0.85rem; color: var(--ink-muted); margin-bottom: 5px; }
 .captcha-row { display: flex; gap: 7px; align-items: center; }
 .captcha-row input {
-  font: inherit; font-size: 0.95rem; width: 4.5em;
+  font: inherit; font-size: max(16px, 0.95rem); width: 4.5em;
   color: var(--ink);
   background: oklch(1 0 0 / 0.5);
   border: none; border-bottom: 2px solid var(--pencil);
@@ -873,7 +885,7 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
 .captcha-row button {
   font-family: var(--hand); font-weight: 700;
   color: var(--paper); background: var(--ink);
-  border-radius: 999px; padding: 5px 14px;
+  border-radius: 999px; padding: 9px 16px;
 }
 .captcha-error { color: var(--crimson); font-size: 0.85rem; margin-top: 5px; }
 .revealed a {
@@ -894,7 +906,7 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
 
 /* ---- contents (fast travel) ---- */
 
-.contents-dlg .sheet { width: min(560px, 94vw); }
+.contents-dlg .sheet { width: min(560px, 100%); }
 
 #contentsList { list-style: none; display: grid; gap: 6px; margin: var(--sp-4) 0 var(--sp-5); }
 #contentsList button {
@@ -949,7 +961,7 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
   --ink-muted:  oklch(0.72 0.011 258);
   --pencil:     oklch(0.5 0.014 262);
   --crimson:    oklch(0.68 0.155 30);
-  --gutter: clamp(18px, 4.5vw, 72px);
+  --gutter: max(clamp(18px, 4.5vw, 72px), env(safe-area-inset-left), env(safe-area-inset-right));
   --gal-max: 1640px;
   --bar-h: 64px;
   color: var(--ink);
@@ -1257,12 +1269,15 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
 .ph.visible { opacity: 1; transform: none; }
 .ph img {
   display: block; width: 100%; height: 100%; object-fit: cover;
-  transition: opacity 380ms ease, filter 380ms ease;
+  transition: opacity 380ms ease;
 }
+.ph img.wait { opacity: 0; }
 .ph:focus-visible { outline: 2px dashed var(--crimson); outline-offset: 4px; }
 /* look at one and the rest step back — no zoom */
 @media (hover: hover) {
-  .gal-grid:has(.ph:hover) .ph:not(:hover) img { opacity: 0.5; filter: saturate(0.7); }
+  /* opacity alone: fading the colour out of every photo on the page as well
+     re-drew the lot each time the pointer crossed from one to the next */
+  .gal-grid.looking .ph.visible:not(:hover) { opacity: 0.45; transition-duration: 0.38s; }
 }
 
 /* ---------- the end of the page ---------- */
@@ -1316,8 +1331,13 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
   padding: 64px clamp(16px, 9vw, 130px) 28px;
   /* sideways drags are ours (the swipe to the next photo); left to the
      browser, it can claim them as a pan and cancel the pointer mid-swipe */
-  touch-action: pan-y pinch-zoom;
+  touch-action: pinch-zoom;
 }
+/* pulled down to close, the page behind shows through as the photo leaves */
+.lightbox { background-color: color-mix(in oklab, var(--paper-deep) calc(var(--lb-dim, 1) * 100%), transparent); }
+.lightbox figcaption, .lightbox .lb-close { opacity: var(--lb-dim, 1); }
+.lightbox .lb-nav { opacity: calc(0.6 * var(--lb-dim, 1)); }
+.lightbox .lb-nav:is(:hover, :focus-visible) { opacity: var(--lb-dim, 1); }
 .lightbox:not([open]) { display: none; }
 .lightbox[open] { animation: lb-in 320ms ease; }
 @keyframes lb-in { from { opacity: 0; } }
@@ -1341,6 +1361,7 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
   width: min(1500px, calc(100vw - 2 * clamp(16px, 9vw, 130px)), calc((100dvh - 170px) * var(--ar)));
   max-height: none;
   aspect-ratio: var(--ar);
+  object-fit: cover;   /* never stretched, even for the frame before a new photo lands */
 }
 
 /* your note in your hand, the place in type; a photo with neither shows the
@@ -1398,6 +1419,17 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
   .lightbox { padding-inline: 12px; }
   .lightbox img.lb-sized { width: min(calc(100vw - 24px), calc((100dvh - 170px) * var(--ar))); }
 }
+/* A phone on its side has 390px of height, and the viewer was keeping 170 of
+   them for itself: turning the phone to see a landscape photo bigger made it
+   smaller. Here the photo gets nearly all of it. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .lightbox { padding: 46px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+  .lightbox figure { gap: 6px; }
+  .lightbox img { max-height: calc(100dvh - 88px); }
+  .lightbox img.lb-sized {
+    width: min(calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)), calc((100dvh - 88px) * var(--ar)));
+  }
+}
 
 /* ============================================================
    RESPONSIVE
@@ -1411,10 +1443,20 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
   .lb-nav { display: none; }            /* swipe / tap zones take over */
 
   .postcard { grid-template-columns: 1fr; }
-  .pc-side { border-left: none; border-top: 2px dashed var(--pencil); padding-left: 0; padding-top: var(--sp-5); flex-direction: row; align-items: center; justify-content: space-between; }
-  .pc-stamp { align-self: flex-start; }
-  .addr { font-size: 1rem; flex: 1; margin-right: var(--sp-5); }
+  /* address beside the stamp, the email reveal on a row of its own. All
+     three used to share one row that couldn't wrap: the sum's Submit button
+     ended up past the edge of the paper, and of the screen. */
+  .pc-side {
+    border-left: none; border-top: 2px dashed var(--pencil); padding-left: 0; padding-top: var(--sp-5);
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--sp-5);
+  }
+  .pc-stamp { grid-area: 1 / 2; align-self: start; }
+  .addr { grid-area: 1 / 1; font-size: 1rem; }
+  .reveal { grid-column: 1 / -1; margin-top: 0; }
 }
+
+/* a phone on its side: two columns, but tight enough for the stamp to sit under the close button */
+@media (min-width: 721px) and (max-width: 940px) { .pc-stamp { margin-right: 46px; } }
 
 @media (max-width: 480px) {
   .polaroid { float: none; width: 70%; margin: 0 auto var(--sp-5); rotate: 1.6deg; }
@@ -1436,6 +1478,13 @@ body.night .captcha-row input { background: oklch(1 0 0 / 0.07); }
     transition-duration: 0.01ms !important;
   }
   .stage { opacity: 1; scale: 1; }
+  /* cut to nothing, this animation ended on its last frame, which is
+     invisible: "field trip complete" never showed. Held instead (game.js
+     takes the class off again). */
+  .done-stamp.thump { animation: none; opacity: 0.92; rotate: -7deg; }
+  /* these two bars are clocks, not decoration: emptied instantly they said
+     "time's up" three seconds early */
+  .rk-timer i, .sk-timer i { animation-duration: 3s !important; }
   #hikerInner, #dogInner { scale: 1; }
   .hud > * { opacity: 1; translate: 0 0; }
   #trail { display: none; }
@@ -1482,7 +1531,6 @@ body.running-game { overflow: hidden; }
 }
 .rk-ink.rk-thick { stroke-width: 4.5; }
 .rk-ink.rk-thin  { stroke-width: 2.4; }
-.rk-ink.rk-hair  { stroke-width: 2; opacity: 0.65; }
 
 .rk-trail { fill: var(--ink); opacity: 0.045; stroke: none; }
 .rk-edge {
@@ -1525,28 +1573,14 @@ body.running-game { overflow: hidden; }
 
 /* ---------- the runners ---------- */
 
-.rk-pack { fill: var(--crimson); stroke: var(--ink); stroke-width: 3.5; }
 .rk-head { fill: var(--paper); stroke: var(--ink); stroke-width: 3.5; }
 .rk-dog-body { fill: var(--paper); stroke: var(--ink); stroke-width: 2.6; }
-.rk-dog-head { fill: var(--paper); stroke: var(--ink); stroke-width: 3; }
 .rk-dog-mantle { fill: var(--ink); }
 
 #rkHiker, #rkDog { transition: none; }
 
 /* legs and arms pump; --rk-cadence tightens as you speed up */
 .rk-leg, .rk-arm { transform-box: fill-box; transform-origin: 50% 0; }
-.rk-l1 { animation: rk-stride var(--rk-cadence, 320ms) ease-in-out infinite; }
-.rk-l2 { animation: rk-stride var(--rk-cadence, 320ms) ease-in-out infinite reverse; }
-.rk-a1 { animation: rk-swing var(--rk-cadence, 320ms) ease-in-out infinite reverse; }
-.rk-a2 { animation: rk-swing var(--rk-cadence, 320ms) ease-in-out infinite; }
-@keyframes rk-stride {
-  0%, 100% { transform: rotate(19deg); }
-  50%      { transform: rotate(-19deg); }
-}
-@keyframes rk-swing {
-  0%, 100% { transform: rotate(11deg); }
-  50%      { transform: rotate(-11deg); }
-}
 /* the tail hangs from his rump and swings from there */
 .rk-tail { transform-box: fill-box; transform-origin: 50% 0; animation: rk-wag 300ms ease-in-out infinite; }
 @keyframes rk-wag {
@@ -1555,14 +1589,8 @@ body.running-game { overflow: hidden; }
 }
 
 /* sliding: squash down and tuck the legs */
-#rkHiker.rk-sliding { scale: 1 0.46; }
-#rkDog.rk-sliding   { scale: 1 0.62; }
 #rkHiker, #rkDog { transform-box: view-box; }
 
-.rk-crashed #rkHiker { rotate: -74deg; translate: -14px 26px; transition: rotate 380ms var(--ease-out-quint), translate 380ms var(--ease-out-quint); }
-.rk-crashed .rk-l1, .rk-crashed .rk-l2,
-.rk-crashed .rk-a1, .rk-crashed .rk-a2,
-.rk-crashed .rk-tail { animation-play-state: paused; }
 /* and at the end of a run — he's stopped, so his legs should be too (and
    they were animating under the card's backdrop blur the whole time) */
 #runner.rk-done .rk-bob, #runner.rk-done .rk-ear-l, #runner.rk-done .rk-ear-r,
@@ -1612,6 +1640,31 @@ body.running-game { overflow: hidden; }
 .rk-pb[hidden] { display: none; }
 .rk-pb-hit { color: var(--crimson); }
 
+/* bones, and how close he is to the zoomies */
+.rk-bones {
+  position: absolute;
+  top: calc(max(18px, env(safe-area-inset-top)) + 4.7rem);
+  left: max(20px, env(safe-area-inset-left));
+  display: flex; align-items: center; gap: 7px;
+  font-family: var(--hand); font-weight: 700; font-size: 1rem; line-height: 1;
+  color: var(--ink); pointer-events: none;
+}
+.rk-pb[hidden] + .rk-bones { top: calc(max(18px, env(safe-area-inset-top)) + 2.8rem); }
+.rk-bones svg { width: 24px; height: 13px; overflow: visible; }
+.rk-bones svg path, .rk-bone { fill: var(--paper); stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; }
+.rk-bone { stroke-width: 2.6; }
+.rk-got { fill: var(--crimson); stroke: var(--crimson); }
+.rk-meter { width: 58px; height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 16%, transparent); overflow: hidden; }
+.rk-meter b { display: block; height: 100%; background: var(--crimson); transform: scaleX(0); transform-origin: 0 50%; }
+#runner.rk-zoom .rk-bones svg path { fill: var(--crimson); }
+.sk-flag text {
+  font-family: var(--hand); font-weight: 700; font-size: 17px; fill: var(--crimson); }
+.sk-flag-cloth { fill: var(--crimson); stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+.rk-flag text { font-family: var(--hand); font-weight: 700; font-size: 17px; fill: var(--crimson); }
+.rk-flag-cloth { fill: var(--crimson); stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+.rk-shards { fill: var(--paper); stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+.rk-rush { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; opacity: 0; }
+
 .rk-quit {
   position: absolute;
   top: max(16px, env(safe-area-inset-top));
@@ -1635,7 +1688,14 @@ body.running-game { overflow: hidden; }
   pointer-events: none;
   white-space: nowrap;
 }
-@media (pointer: coarse) { .rk-help { font-size: 0.75rem; } }
+@media (pointer: coarse) {
+  .rk-help { font-size: 0.75rem; }
+  /* the way out of either game is one small chip: a full thumb's worth */
+  .rk-quit, .sk-quit { min-width: 44px; min-height: 44px; }
+}
+/* on a phone held sideways the footer sat across Felix's feet; the tips
+   that pop up as you need them say the same thing */
+@media (max-height: 500px) { .rk-help { display: none; } }
 
 /* ---------- the stamp when you stop ---------- */
 
@@ -1673,17 +1733,6 @@ body.running-game { overflow: hidden; }
   color: var(--ink-muted);
   margin-top: 8px;
 }
-.rk-over-btns { display: flex; gap: 10px; justify-content: center; margin-top: var(--sp-5); flex-wrap: wrap; }
-.rk-over-btns button {
-  font-family: var(--hand); font-weight: 700; font-size: 1.05rem;
-  padding: 8px 20px;
-  border-radius: 999px;
-  border: 2px solid var(--ink);
-  background: var(--paper); color: var(--ink);
-  box-shadow: 2px 2px 0 var(--btn-shadow);
-}
-.rk-over-btns button:first-child { background: var(--crimson); color: var(--paper); border-color: var(--crimson); }
-.rk-over-btns button:hover { translate: -1px -1px; box-shadow: 4px 4px 0 var(--btn-shadow); }
 
 /* ---------- the way out ---------- */
 
@@ -1732,17 +1781,8 @@ body.running-game { overflow: hidden; }
 .rk-sign-live .rk-sign-board { stroke: var(--crimson); }
 .rk-sign-live .rk-sign-arrow { stroke: var(--crimson); }
 
-.rk-msg {
-  position: absolute; left: 50%; top: 44%; translate: -50% -50%;
-  font-family: var(--hand); font-weight: 700;
-  font-size: clamp(1.6rem, 1.1rem + 2.4vw, 2.6rem);
-  color: var(--crimson);
-  pointer-events: none;
-}
-.rk-msg[hidden] { display: none; }
 
 /* ---------- runner: Felix is the one running ---------- */
-.rk-tail-thick { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linecap: round; }
 .rk-collar { fill: none; stroke: var(--crimson); stroke-width: 3.4; stroke-linecap: round; }
 /* The gallop, seen from behind and above: the whole dog rises and falls once
    a stride, the hind legs tuck up under him (from here a kick reads as the
@@ -1776,7 +1816,6 @@ body.running-game { overflow: hidden; }
 
 /* the back of Felix's head — dark like his back, ringed in paper so the
    two dark masses don't merge into one blob */
-.rk-nape { fill: var(--ink); stroke: var(--paper); stroke-width: 2.6; stroke-linejoin: round; }
 
 /* ---------- runner: obstacles, ducking, the end of a run ---------- */
 
@@ -1808,8 +1847,6 @@ body.running-game { overflow: hidden; }
 #rkSquirrel { animation: rk-scamper 190ms ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
 @keyframes rk-scamper { 0%,100% { scale: 1 1; } 50% { scale: 1.06 0.93; } }
 
-.rk-muzzle { fill: var(--paper); stroke: var(--ink); stroke-width: 2.2; }
-.rk-eye { fill: var(--paper); }
 .rk-front-tail { transform-box: fill-box; transform-origin: 0% 100%;
                  animation: rk-wag2 200ms ease-in-out infinite; }
 @keyframes rk-wag2 { 0%,100% { rotate: -14deg; } 50% { rotate: 14deg; } }
@@ -1887,8 +1924,13 @@ body.arriving #hikerWalk, body.arriving #hikerSit, body.arriving #zzz { display:
   width: max-content; max-width: calc(100% - 24px);
   text-align: center; text-wrap: balance;
   animation: rk-tip-in 320ms var(--ease-out-quint);
+  white-space: pre-line;
 }
 .rk-tip[hidden] { display: none; }
+/* clear of the corner it talks about: under the distance, best and bones on a
+   phone, beside them on a phone held sideways */
+@media (max-width: 720px) { .rk-tip { top: calc(max(18px, env(safe-area-inset-top)) + 6.5rem); } }
+@media (max-height: 500px) { .rk-tip { top: 14px; max-width: calc(100% - 330px); } }
 @keyframes rk-tip-in { from { opacity: 0; translate: -50% 10px; } to { opacity: 1; translate: -50% 0; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1926,7 +1968,6 @@ body.arriving #hikerWalk, body.arriving #hikerSit, body.arriving #zzz { display:
 
 /* ---------- Felix in the run ---------- */
 .rk-tail-fill { fill: var(--ink); }
-.rk-nose { fill: var(--ink); stroke: var(--paper); stroke-width: 1.6; }
 
 /* ============================================================
    THE SKI RUN — off the left edge
@@ -2018,6 +2059,9 @@ body.arriving #hikerWalk, body.arriving #hikerSit, body.arriving #zzz { display:
 /* ramp starts where the palette actually inverts, or they appear as dark
    specks on white paper for the 700 m before nightfall */
 .sk-star { fill: var(--ink); opacity: calc(max(var(--sk-dusk, 0) - 0.55, 0) * 1.9); }
+/* setting off from a map already at night: the sky is dark from the first
+   metre, so the stars are out from the first metre */
+#skirun.sk-night-start .sk-star { opacity: 0.8; }
 
 /* ---------- the rider ---------- */
 
@@ -2052,6 +2096,8 @@ body.arriving #hikerWalk, body.arriving #hikerSit, body.arriving #zzz { display:
 .sk-f-leg { transform-box: fill-box; transform-origin: 50% 0; }
 .sk-f-lf, .sk-f-lb2 { animation: sk-bound var(--sk-cadence, 260ms) ease-in-out infinite; }
 .sk-f-lb, .sk-f-lf2 { animation: sk-bound var(--sk-cadence, 260ms) ease-in-out infinite reverse; }
+/* stood beside you while the card is up, not galloping on the spot */
+#skirun.sk-done .sk-f-leg { animation-play-state: paused; }
 @keyframes sk-bound {
   0%, 100% { transform: rotate(24deg); }
   50%      { transform: rotate(-24deg); }

@@ -157,7 +157,10 @@ window.Alps = (() => {
     return [lerp(S[i][0], S[i + 1][0], f), lerp(S[i][1], S[i + 1][1], f)];
   }
 
-  function peak(spec, rng, seed, cx, by, H, W, hs, groundY) {
+  /* `ox` is how far this copy has been slid along from where its randomness
+     was drawn for (see chunk): the noise is read at x - ox, so a repeated
+     chunk is the same drawing, not the same outline with different detail. */
+  function peak(spec, rng, seed, cx, by, H, W, hs, groundY, ox = 0) {
     const hill = spec.kind === "hill";
     const sh = shape(rng, seed, cx, by, H, W, (rng() - 0.5) * 0.35, hill);
     const { L, R, N } = sh;
@@ -193,7 +196,7 @@ window.Alps = (() => {
         const x = p[0] + (q[0] - p[0]) * rng() * (side === shadow ? 0.5 : 0.35);
         const y = p[1] + 2 + rng() * 4;
         if (y > groundY(x) - 2) continue;
-        if (!hill && t > snowT + (fbm(x / 22, seed + 11) - 0.5) * 0.22) continue;
+        if (!hill && t > snowT + (fbm((x - ox) / 22, seed + 11) - 0.5) * 0.22) continue;
         let dx, dy, len = (5 + rng() * 13) * hl;
         if (rng() < 0.28) { dx = -side; dy = 0.2; len *= 0.6; }
         else { dx = side * 0.35 + (rng() - 0.5) * 0.3; dy = 1; }
@@ -255,7 +258,7 @@ window.Alps = (() => {
           for (let j = 0; j < steps; j++) {
             const x = lerp(a[0], b[0], j / steps), y = lerp(a[1], b[1], j / steps);
             if (y > groundY(x) - 3) continue;
-            const clump = fbm(x / 34, seed + 60);
+            const clump = fbm((x - ox) / 34, seed + 60);
             if (clump < (hill ? 0.36 : 0.55) || rng() > spec.trees) continue;
             const th = (hill ? 9 + rng() * 11 : 6 + rng() * 6) * hs;
             trees += fir(x + (rng() - 0.5) * 3, y + 1, th);
@@ -306,10 +309,15 @@ window.Alps = (() => {
   /* ---------- a chunk ---------- */
 
   /* `key` is what the chunk's randomness is seeded from — normally its own
-     index; band() repeats keys so a strip of range loops seamlessly. */
+     index; band() repeats keys so a strip of range loops seamlessly. The
+     noise that places hatching, couloirs and trees is keyed by position, so
+     a repeat reads it at the position its key belongs to (lx - ox); read at
+     its own, the outlines repeated but everything inked inside them didn't,
+     and the runner's skyline changed its detail in one frame as it wrapped. */
   function chunk(spec, seed, i, hs, VH, key = i) {
     const rng = mulberry(hash32(seed, key * 7 + 3));
-    const B = (lx) => spec.s * lx + spec.amp * hs * (fbm(lx / spec.freq, seed) - 0.5) * 2;
+    const ox = (i - key) * CW;
+    const B = (lx) => spec.s * lx + spec.amp * hs * (fbm((lx - ox) / spec.freq, seed) - 0.5) * 2;
     const x0 = i * CW, x1 = x0 + CW;
 
     let pk = "";
@@ -322,7 +330,7 @@ window.Alps = (() => {
     }
     // biggest first, so the smaller ones stand in front of them
     ps.sort((a, b) => b.H - a.H);
-    for (const p of ps) pk += peak(spec, mulberry(p.s), p.s, p.cx, B(p.cx) + p.H * 0.1, p.H, p.W, hs, B);
+    for (const p of ps) pk += peak(spec, mulberry(p.s), p.s, p.cx, B(p.cx) + p.H * 0.1, p.H, p.W, hs, B, ox);
 
     // the layer's own ground: opaque paper, so it hides the feet of
     // everything behind it, and the farther ranges float in their mist
@@ -347,7 +355,7 @@ window.Alps = (() => {
       for (let lx = x0 + 4; lx < x1; lx += 13) {
         for (let d = 16; d < D; d += 15) {
           const fade = Math.pow(1 - d / D, 1.4);
-          if (fbm(lx / 46 + d / 61, seed + 91) < 0.45 || rng() > fade * 0.85) continue;
+          if (fbm((lx - ox) / 46 + d / 61, seed + 91) < 0.45 || rng() > fade * 0.85) continue;
           const h = (8 + rng() * 9) * hs * (1 - 0.35 * d / D);
           t += fir(lx + (rng() - 0.5) * 7, B(lx) + d + (rng() - 0.5) * 6, h);
         }
@@ -357,7 +365,7 @@ window.Alps = (() => {
     if (spec.gTrees > 0) {
       let t = "";
       for (let lx = x0; lx < x1; lx += 6) {
-        const clump = fbm(lx / 40, seed + 77);
+        const clump = fbm((lx - ox) / 40, seed + 77);
         if (clump < (spec.kind === "hill" ? 0.42 : 0.62) || rng() > spec.gTrees) continue;
         const h = (spec.kind === "hill" ? 10 + rng() * 12 : 6 + rng() * 5) * hs;
         t += fir(lx + (rng() - 0.5) * 3, B(lx) + 1, h);

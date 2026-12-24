@@ -35,6 +35,14 @@ const count = (() => {
   return (path) => (window.goatcounter && window.goatcounter.count ? send(path) : queue.push(path));
 })();
 
+/* A small buzz under the thumb. Android only: no iPhone browser lets a web
+   page do this, and there it quietly does nothing. Milliseconds, or an
+   on/off/on pattern. Shared with both games. */
+const buzz = window.buzz = (p) => {
+  if (!COARSE.matches || !navigator.vibrate) return;
+  try { navigator.vibrate(p); } catch (_) {}
+};
+
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 const COARSE  = matchMedia("(pointer: coarse)");
 
@@ -210,9 +218,12 @@ function applyLayout(keepPosition = false) {
     place($("#lm-" + sec), [x, y], art);
   }
 
+  /* a phone on its side: the hint line and the contents button take up the
+     bottom corners, so the signs stand higher and the scale bar sits out */
+  const squat = H < 500 && W > H;
   for (const [key, sel] of Object.entries(DECOR_NODES)) {
     const el = $(sel);
-    const spot = arrangement.decor[key];
+    const spot = squat && key === "scale" ? null : arrangement.decor[key];
     el.style.display = spot ? "" : "none";
     if (spot) place(el, px(spot), art);
   }
@@ -230,7 +241,7 @@ function applyLayout(keepPosition = false) {
   for (const g of ["runner", "ski"]) {
     const f = arrangement.signposts && arrangement.signposts[g];
     if (f) {
-      const [sx, sy] = px(f);
+      const [sx, sy] = px(squat ? [f[0], 0.74] : f);
       spSpots[g] = { x: clamp(sx, spPad + spHalf, W - spPad - spHalf), y: sy };
     }
   }
@@ -298,7 +309,7 @@ function applyLayout(keepPosition = false) {
 const pos = { x: 0, y: 0 };
 let target = null;            // {x, y, section?}
 let facing = 1;
-let inRange = null;
+let inRange = null, warmT = 0;
 /* You close a gallery standing right on top of its landmark. Without this,
    the next Enter (or a stray tap nearby) yanks you straight back in. The
    landmark re-arms once you step out of its radius. */
@@ -369,7 +380,17 @@ function dropCrumb(x, y) {
   if (crumbs.length > 90) crumbs.shift();
 }
 
-/* the spot `leash` pixels back along the path the hiker actually walked */
+/* The spot `leash` pixels back along the path the hiker actually walked.
+   Early on, or after a step or two, there isn't that much path, and its far
+   end is about where the hiker stands: Felix used to walk there and stop
+   inside him. Then, and whenever the path doubles back under your feet, he
+   stands at your side instead, whichever side he's already on. */
+function restBeside(k) {
+  const off = dogPos.x - pos.x, gap = layout.leash * k;
+  let side = Math.abs(off) > 3 ? Math.sign(off) : -facing;
+  if (pos.x + side * gap < 12 || pos.x + side * gap > layout.W - 12) side = -side;
+  return { x: pos.x + side * gap, y: pos.y + 5 };
+}
 function leashPoint() {
   const leash = layout.leash;
   let travelled = 0;
@@ -382,14 +403,17 @@ function leashPoint() {
     }
     travelled += seg;
   }
-  return crumbs[0] || { x: pos.x - leash * facing, y: pos.y };
+  return null;
 }
 
 function updateDog(dt, hikerMoving) {
   if (REDUCED.matches) {
-    dogPos.x = pos.x - layout.leash * facing;
+    let side = -facing;                       // behind you, unless that's off the paper
+    if (pos.x + side * layout.leash < 12 || pos.x + side * layout.leash > layout.W - 12) side = -side;
+    dogPos.x = pos.x + side * layout.leash;
     dogPos.y = pos.y + 5;
     dogFacing = facing;
+    dogInner.style.transform = `scaleX(${dogFacing})`;
     renderDog();
     return;
   }
@@ -438,9 +462,12 @@ function updateDog(dt, hikerMoving) {
     goal = { x: pos.x - 18 * layout.hik * facing, y: pos.y + 3 }; gait = "fetch";
   } else if (camping) {
     // at camp she settles in close rather than keeping her following distance
-    goal = { x: pos.x - layout.leash * 0.92 * facing, y: pos.y + 4 };
+    goal = restBeside(1.08);
   } else {
     goal = leashPoint();
+    const near = (p) => Math.hypot(p.x - pos.x, p.y - pos.y) < layout.leash * 0.72;
+    if (!goal) goal = near(dogPos) || Math.hypot(dogPos.x - pos.x, dogPos.y - pos.y) > layout.leash * 1.3 ? restBeside(0.95) : { x: dogPos.x, y: dogPos.y };
+    else if (!hikerMoving && near(goal)) goal = restBeside(0.95);
   }
 
   const dx = goal.x - dogPos.x, dy = goal.y - dogPos.y;
@@ -465,6 +492,7 @@ function updateDog(dt, hikerMoving) {
   } else if (dogMode === "fetch-back" &&
       Math.hypot(pos.x - dogPos.x, pos.y - dogPos.y) < 32 * layout.hik) {
     dropStick();                        // delivered, with great pride
+    buzz(18);
     dog.classList.add("happy");
     clearTimeout(petT);
     petT = setTimeout(() => dog.classList.remove("happy"), 1300);
@@ -490,6 +518,7 @@ function keyVector() {
   return [dx, dy];
 }
 
+const walkV = { x: 0, y: 0 };      // how hard the keys are carrying him, 0 to 1 each way
 let lastT = performance.now();
 const fullCover = $$(".gallery-dlg, .lightbox");
 function tick(now) {
@@ -515,13 +544,21 @@ function tick(now) {
   let stepped = 0;
   const [kx, ky] = keyVector();
 
-  if (kx || ky) {
-    target = null;
+  /* A tenth of a second to get going and to pull up. At full speed from the
+     first frame and dead still from the last, he slid about like a cursor. */
+  const ease = REDUCED.matches ? 1 : 1 - Math.exp(-dt / (kx || ky ? 0.06 : 0.045));
+  if (target && !(kx || ky)) walkV.x = walkV.y = 0;
+  walkV.x += (kx - walkV.x) * ease;
+  walkV.y += (ky - walkV.y) * ease;
+  if (!(kx || ky) && Math.hypot(walkV.x, walkV.y) < 0.06) walkV.x = walkV.y = 0;
+
+  if (kx || ky || walkV.x || walkV.y) {
+    if (kx || ky) target = null;
     const step = layout.keySpeed * dt;
-    pos.x += kx * step;
-    pos.y += ky * step;
+    pos.x += walkV.x * step;
+    pos.y += walkV.y * step;
     if (kx) facing = kx > 0 ? 1 : -1;
-    stepped = Math.hypot(kx, ky) * step;
+    stepped = Math.hypot(walkV.x, walkV.y) * step;
     moved = true;
   } else if (target) {
     const dx = target.x - pos.x, dy = target.y - pos.y;
@@ -591,7 +628,12 @@ function tick(now) {
   }
   if (nowInRange !== inRange) {
     if (inRange) $("#lm-" + inRange).classList.remove("in-range");
-    if (nowInRange) $("#lm-" + nowInRange).classList.add("in-range");
+    if (nowInRange) {
+      $("#lm-" + nowInRange).classList.add("in-range");
+      // stopped beside it, not just walking past
+      clearTimeout(warmT);
+      warmT = setTimeout(() => { if (inRange === nowInRange) warmGallery(nowInRange); }, 400);
+    }
     inRange = nowInRange;
   }
 
@@ -627,12 +669,17 @@ addEventListener("keydown", (e) => {
 
   const dir = KEYMAP[e.key];
   if (dir) {
+    /* walking off is leaving whatever button you last pressed: with the
+       focus still on it, Enter at a landmark pressed that button again */
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     keys.add(dir);
     firstInput();
     e.preventDefault();
     return;
   }
   if (e.key === "Enter" || e.key === " ") {
+    // tabbed to a button or a link: the key is for that, not the landmark nearby
+    if (e.target.closest && e.target.closest("button, a, input, textarea, select")) return;
     if (inRange && inRange !== suppressed) { e.preventDefault(); openSection(inRange); }
     return;
   }
@@ -685,6 +732,7 @@ world.addEventListener("pointerdown", (e) => {
       openSection(sec);
     } else {
       target = { x: p.x, y: standY, section: sec };
+      warmGallery(sec, true);
       pingAt(p.x, standY);
     }
     e.preventDefault();
@@ -749,12 +797,22 @@ world.addEventListener("keydown", (e) => {
 
 const sunEgg = $("#decorSun");
 
+/* The browser's toolbar takes the colour of what's under it: night paper for
+   the night map and for the galleries and viewer, which are always dark. It
+   used to follow only the night switch, so a phone showed a pale bar over a
+   dark gallery. (#181c24 is what the night paper actually computes to.) */
+function themeColor() {
+  const covered = !!$(".gallery-dlg[open], .lightbox[open]");
+  document.body.classList.toggle("covered", covered);     // the map's own loops pause under them
+  const dark = document.body.classList.contains("night") || covered;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#181c24" : "#f4f4f5");
+}
+
 function setNight(on, remember = true) {
   document.body.classList.toggle("night", on);
   sunEgg.setAttribute("aria-pressed", String(on));
   sunEgg.setAttribute("aria-label", on ? "Turn the map back to day" : "Turn the map to night");
-  document.querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", on ? "#22242e" : "#f4f4f5");
+  themeColor();
   if (remember) { try { localStorage.setItem("fieldnotes-night", on ? "1" : "0"); } catch (_) {} }
 }
 
@@ -762,6 +820,7 @@ sunEgg.addEventListener("pointerdown", (e) => {
   e.preventDefault(); e.stopPropagation();
   firstInput();
   setNight(!document.body.classList.contains("night"));
+  buzz(10);
 });
 sunEgg.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") {
@@ -1023,8 +1082,9 @@ function loadGame(name) {
   if (window[g.global]) return Promise.resolve(window[g.global]);
   if (gameLoads[name]) return gameLoads[name];
 
+  let el_;
   const p = new Promise((resolve, reject) => {
-    const el = document.createElement("script");
+    const el = el_ = document.createElement("script");
     el.src = g.src;
     el.async = true;
     el.onload = () => (window[g.global] ? resolve(window[g.global]) : reject(new Error(g.src)));
@@ -1035,8 +1095,11 @@ function loadGame(name) {
     document.head.appendChild(el);
   });
   gameLoads[name] = p;
-  // a failed fetch mustn't poison the cache — let the next attempt try again
-  p.catch(() => { delete gameLoads[name]; });
+  /* a failed fetch mustn't poison the cache: let the next attempt try
+     again. But not at once. The edge hint asks every frame it's showing, so
+     offline that was sixty new script tags and failed requests a second;
+     the failure is kept for a few seconds, and its dead tag removed. */
+  p.catch(() => { el_.remove(); setTimeout(() => { if (gameLoads[name] === p) delete gameLoads[name]; }, 4000); });
   return p;
 }
 
@@ -1840,6 +1903,7 @@ function throwStick() {
       t: 0, dur: 0.62, arc: 44 * sc, lift: 0, spin: 0,
       landed: false, carried: false,
     };
+    buzz(8);
     stickWrap.classList.add("live");
     renderStick();
   }, 170);
@@ -1924,6 +1988,10 @@ function checkComplete() {
   if (open) { open.addEventListener("close", () => setTimeout(checkComplete, 300), { once: true }); return; }
   doneShown = true;
   doneStamp.classList.add("thump");
+  if (!REDUCED.matches) setTimeout(() => buzz([45, 60, 12]), 330);   // as it lands
+  // said as well as shown: the stamp itself is a drawing a screen reader skips
+  const say = $("#doneSay");
+  if (say) say.textContent = "Field trip complete. You've been to every page.";
   setTimeout(() => doneStamp.classList.remove("thump"), 3000);
 }
 
@@ -1951,6 +2019,7 @@ let petCount = 0, petT = null, sayT = null;
 function petDog() {
   firstInput();
   petCount++;
+  buzz(petCount % 5 ? [14, 50, 10] : [8, 70, 8, 70, 8]);   // the fifth is a tail thumping
   dog.classList.add("happy");
   clearTimeout(petT);
   petT = setTimeout(() => dog.classList.remove("happy"), 1700);
@@ -2031,7 +2100,17 @@ function openSection(sec) {
   if (busy()) return;      // mid-handover the paper is covered, not gone
   if (arriving) endArrival();             // skiing in can be cut short; it'd fight the dialog
   if (location.hash === "#/" + sec) { route(); return; }
-  location.hash = "#/" + sec;      // route() opens the dialog
+  /* One history entry for "a section is open", however many you hop
+     between, and closing takes it off again (see the close handler). It
+     used to push one per open and leave it behind: three galleries later,
+     Back did nothing three times before it left the site. The entry is
+     marked so the close handler knows it's ours to step back from. */
+  // already on a section (a hop to the next page): that entry is reused,
+  // mark and all, so a deep link's stays a deep link's
+  if (ROUTES.includes(location.hash.replace(/^#\//, ""))) history.replaceState(history.state, "", "#/" + sec);
+  else history.pushState({ fn: 1 }, "", "#/" + sec);
+  warmGallery(sec, true);
+  route();
 }
 
 function closeAllDialogs() {
@@ -2044,7 +2123,7 @@ function route() {
   if (busy()) return;                     // Back/Forward mid-game: not over the top of it
   if (arriving) endArrival();
 
-  keys.clear(); target = null;
+  keys.clear(); target = null; walkV.x = walkV.y = 0;
   hiker.classList.remove("walking");
   const dlg = $("#dlg-" + sec);
   const scene = dlg.open ? null : sceneFor(sec);   // before the others close
@@ -2057,6 +2136,7 @@ function route() {
     /* open first, build second: the mosaic measures the grid's real width,
        and a closed <dialog> is display:none — it measures 0 */
     dlg.showModal();
+    themeColor();
     if (GALLERIES.includes(sec)) {
       buildGallery(sec);
       if (scene) playIn(sec, scene);
@@ -2106,11 +2186,20 @@ addEventListener("hashchange", route);
 for (const sec of ROUTES) {
   $("#dlg-" + sec).addEventListener("close", () => {
     if (location.hash === "#/" + sec) {
-      history.replaceState(null, "", location.pathname + location.search);
+      // ours (openSection made it): step back off it. A deep link or a typed
+      // address has nothing of ours beneath it, so that one is rewritten.
+      if (history.state && history.state.fn) history.back();
+      else history.replaceState(null, "", location.pathname + location.search);
     }
+    if (sec === "contact") { cfStatus.textContent = ""; cfStatus.className = "form-status"; }
+    themeColor();
     /* Suppression stops the landmark you just closed from reopening under the
        hiker still standing on it. "everything" has no landmark to stand on. */
     if (!SECTIONS.includes(sec)) { edgeCooldown = 1.2; return; }
+    /* only ever one, and only the one you're stood at: "next page" closes a
+       gallery whose landmark you're nowhere near, and overwriting this left
+       the first one suppressed (its "press enter" tip gone) for good */
+    if (suppressed && suppressed !== sec) $("#lm-" + suppressed).classList.remove("suppressed");
     suppressed = sec;
     $("#lm-" + sec).classList.add("suppressed");
   });
@@ -2121,9 +2210,17 @@ $$("[data-close]").forEach((btn) =>
 );
 
 /* click on the paper around a sheet closes it */
-$$(".paper-dlg").forEach((dlg) =>
-  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); })
-);
+/* ...one that STARTED there too: selecting the text of a message and letting
+   go past the sheet's edge is a click on the surround as far as the browser
+   is concerned, and it shut the form mid-sentence. */
+$$(".paper-dlg").forEach((dlg) => {
+  let downOn = null;
+  dlg.addEventListener("pointerdown", (e) => { downOn = e.target; });
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg && downOn === dlg) dlg.close();
+    downOn = null;
+  });
+});
 
 /* The name in the corner. With something open it's the way back to the map;
    on the bare map it shakes, re-inks itself and tries out another tagline —
@@ -2139,9 +2236,9 @@ let tagIdx = 0, brandT = 0;
 
 $("#brandBtn").addEventListener("click", () => {
   const wasOpen = anyDialogOpen();
-  closeAllDialogs();
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  closeAllDialogs();                    // (each dialog's close handler tidies the address)
   if (wasOpen) return;                  // that click meant "back to the map"
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 
   const chip = $("#brandBtn");
   const span = $("#brandBtn span");
@@ -2189,6 +2286,9 @@ function openContents() {
   if (contentsDlg.open) { contentsDlg.close(); return; }
   if (busy()) return;
   if (arriving) endArrival();
+  /* a walk already under way would arrive behind the sheet, shut it and
+     open that landmark instead */
+  target = null; keys.clear(); walkV.x = walkV.y = 0;
   const list = $("#contentsList");
   list.innerHTML = "";
   for (const sec of CONTENTS_ORDER) {
@@ -2368,6 +2468,15 @@ function dressGallery(sec) {
     night: dlg.querySelector(".gal-night"),
   };
   dlg.addEventListener("scroll", () => galScrolled(ui, sec), { passive: true });
+  /* look at one and the rest step back. Crossing the gutter to the next
+     isn't looking away, so it waits a moment before letting them return. */
+  let lookT = 0;
+  ui.grid.addEventListener("pointerover", (e) => {
+    clearTimeout(lookT);
+    if (e.target.closest(".ph")) ui.grid.classList.add("looking");
+    else lookT = setTimeout(() => ui.grid.classList.remove("looking"), 140);
+  });
+  ui.grid.addEventListener("pointerleave", () => { clearTimeout(lookT); ui.grid.classList.remove("looking"); });
   wireScenes(sec);
 }
 
@@ -2387,8 +2496,29 @@ function sceneFor(sec) {
 }
 
 /* any click or key during a scene finishes it */
+/* ...and that's ALL it does. The page under a scene is already there, just
+   not visible yet, so the same press used to carry on down to it: a click
+   opened whichever photo happened to be under the pointer (or shut the About
+   sheet), and Enter pressed the invisible "back to the map" button that has
+   the focus. So the click a skipping press turns into is swallowed. A key
+   still held from the walk in (its auto-repeat) doesn't count as a press. */
 function skippable(anims) {
-  const skip = () => anims.forEach((a) => { try { a.finish(); } catch (_) {} });
+  const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
+  const eatNextClick = (until) => {
+    addEventListener("click", eat, true);
+    const done = () => setTimeout(() => removeEventListener("click", eat, true), 60);
+    addEventListener(until, done, { capture: true, once: true });
+    // the press became a scroll: no click will follow, so don't eat the next one
+    if (until === "pointerup") addEventListener("pointercancel", () => removeEventListener("click", eat, true), { capture: true, once: true });
+    setTimeout(() => removeEventListener("click", eat, true), 1500);
+  };
+  const skip = (e) => {
+    if (e.type === "keydown") {
+      if (e.repeat) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); eatNextClick("keyup"); }
+    } else eatNextClick("pointerup");
+    anims.forEach((a) => { try { a.finish(); } catch (_) {} });
+  };
   addEventListener("pointerdown", skip, true);
   addEventListener("keydown", skip, true);
   return () => {
@@ -2709,9 +2839,9 @@ function postcards(stage, sec, n) {
     const el = document.createElement("div");
     el.className = "postcard-fly";
     const img = new Image();
-    img.src = ph.thumb || ph.src;
     img.alt = "";
     img.decoding = "async";
+    dressAsTile(img, sec, ph);
     const ar = ph.ar || 1.5;
     img.style.aspectRatio = String(ar);
     el.style.width = (ar < 1 ? cw * 0.7 : cw) + "px";
@@ -2794,7 +2924,7 @@ function viewfinder(stage, sec) {
     const [x, y] = c.at(W, H, m);
     return `<svg class="vf-corner" viewBox="0 0 70 70" style="left:${x}px;top:${y}px;transform-origin:${c.v[0]}px ${c.v[1]}px">
       <path d="${c.d}"/></svg>`;
-  }).join("") + (ph ? `<img class="vf-subject" alt="" src="${ph.thumb || ph.src}" style="aspect-ratio:${ph.ar || 1.5}">` : "") + `
+  }).join("") + (ph ? `<img class="vf-subject" alt="" style="aspect-ratio:${ph.ar || 1.5}">` : "") + `
     <svg class="vf-focus" viewBox="-60 -60 120 120">
       <circle r="34"/><path d="M-50,0 L-40,0 M40,0 L50,0 M0,-50 L0,-40 M0,40 L0,50"/>
       <circle class="vf-lock" cx="44" cy="-44" r="4.5"/>
@@ -2809,6 +2939,7 @@ function viewfinder(stage, sec) {
   });
   // the subject sits behind everything else in the frame
   const subject = stage.querySelector(".vf-subject");
+  if (subject) dressAsTile(subject, sec, ph);
   if (subject) stage.prepend(subject);
   return { corners, shut, subject, focus: stage.querySelector(".vf-focus"), lock: stage.querySelector(".vf-lock"),
     read: stage.querySelector(".vf-read"), flash: stage.querySelector(".vf-flash") };
@@ -3173,18 +3304,23 @@ function placeMasonry(sec) {
    new column count. No reshuffle. */
 function replaceOpenGalleries() {
   for (const sec of GALLERIES) {
-    if ($("#dlg-" + sec).open) { placeMasonry(sec); galScrolled(galUI[sec], sec); }
+    if (!$("#dlg-" + sec).open) continue;
+    // re-packing can reorder the last few: the viewer keeps hold of its photo, not its number
+    const held = lightbox.open && lbSec === sec ? lbPhotos()[lbIdx] : null;
+    placeMasonry(sec); galScrolled(galUI[sec], sec);
+    if (held) {
+      lbIdx = Math.max(0, shownOrder[sec].indexOf(held));
+      lbCount.textContent = `${lbIdx + 1} / ${lbPhotos().length}`;
+    }
   }
 }
 
 const fileName = (ph) => (ph.thumb || ph.src).split("/").pop();
 
-function buildGallery(sec) {
+/* one featured photo leads, the others are spread through the page give or
+   take a couple of places, and everything else is shuffled around them */
+function shuffledOrder(sec) {
   const col = SITE.collections[sec];
-  const ui = galUI[sec];
-
-  /* one featured photo leads, the others are spread through the page give or
-     take a couple of places, and everything else is shuffled around them */
   const feat = new Set(col.featured || []);
   const big = shuffle(col.photos.filter((ph) => feat.has(fileName(ph)) && (ph.ar || 1.5) >= 1));
   const order = shuffle(col.photos.filter((ph) => !big.includes(ph)));
@@ -3193,6 +3329,59 @@ function buildGallery(sec) {
     const at = Math.round((k + 1) * order.length / (rest.length + 1)) + Math.floor(Math.random() * 5) - 2;
     order.splice(clamp(at, 2, order.length), 0, ph);
   });
+  return { big, order };
+}
+/* The browser picks the file: the 700px thumb, the in-between size on a
+   sharp screen, the full one only for a two-column photo on a big sharp
+   screen. `sizes` is the width the photo will really have on the page. */
+function dressImg(img, sec, ph, big) {
+  /* worked out from the window, not measured: the first few are fetched
+     before the page is open (see warmGallery), and a different answer then
+     would pick a different file and download the photo twice */
+  const n = galColumns(innerWidth);
+  const w = Math.min(innerWidth, 1640) - 2 * clamp(innerWidth * 0.045, 18, 72);
+  const col = (w - GAL_GAP * (n - 1)) / n;
+  if (ph.mid) {
+    img.sizes = Math.round(big && n > 1 ? col * 2 + GAL_GAP : col) + "px";
+    const set = [`${ph.thumb} ${ph.tw}w`, `${ph.mid} ${ph.ar >= 1 ? 1100 : 880}w`];
+    if (big && n > 1) set.push(`${ph.src} 1600w`);
+    img.srcset = set.join(", ");
+  }
+  img.src = ph.thumb || ph.src;
+}
+/* for the opening scenes, which show the gallery's own first photos: the
+   very file its tile will use, or the same photo downloads twice */
+const dressAsTile = (img, sec, ph) =>
+  dressImg(img, sec, ph, (SITE.collections[sec].featured || []).includes(fileName(ph)) && ph.ar >= 1);
+const tintOf = (ph) => ph.tint ? `linear-gradient(${ph.tint[0]}, ${ph.tint[1]} 50%, ${ph.tint[2]})` : "";
+
+/* The order is new every time, so nothing could be fetched ahead: the first
+   photos were only asked for in the frame the gallery opened, and on a cold
+   connection the Journeys postcards and the Good Company viewfinder (which
+   show those same first photos) flew in blank. So the order is settled the
+   moment a visit is on the cards (you've clicked a landmark and are walking
+   to it, or you're stood beside one) and its first few photos start
+   downloading then, the way the edge hint starts fetching a game. */
+const prepared = {};
+function warmGallery(sec, sure) {
+  if (!GALLERIES.includes(sec) || prepared[sec]) return;
+  // on a guess (stood nearby), not for someone who has asked to save data
+  if (!sure && navigator.connection && navigator.connection.saveData) return;
+  const p = prepared[sec] = shuffledOrder(sec);
+  p.warm = p.order.slice(0, 6).map((ph) => {
+    const im = new Image();
+    im.decoding = "async";
+    dressImg(im, sec, ph, p.big.includes(ph));
+    return im;                       // held, so the fetch isn't dropped with the object
+  });
+}
+
+function buildGallery(sec) {
+  const col = SITE.collections[sec];
+  const ui = galUI[sec];
+
+  const { big, order } = prepared[sec] || shuffledOrder(sec);
+  delete prepared[sec];
 
   $("#sub-" + sec).textContent = col.blurb;
   ui.meta.textContent = `${order.length} photographs`;
@@ -3203,7 +3392,6 @@ function buildGallery(sec) {
   (revealTimers[sec] || []).forEach(clearTimeout);   // a half-run cascade from last time
   revealTimers[sec] = [];
 
-  const wide = galColumns(innerWidth) > 1;
   const tiles = order.map((ph, i) => {
     const btn = document.createElement("button");
     btn.className = "ph";
@@ -3214,9 +3402,16 @@ function buildGallery(sec) {
     const img = document.createElement("img");
     if (i > 5) img.loading = "lazy";
     img.decoding = "async";
-    // a featured photo shows at two columns, wider than the 700px thumb
-    img.src = (btn._big && wide ? ph.src : ph.thumb) || ph.src;
     img.alt = ph.alt || "";
+    /* until it's here, its place is held in its own colours (sky, middle,
+       ground), and it develops out of them rather than snapping in */
+    btn.style.background = tintOf(ph);
+    img.className = "wait";
+    const here = () => img.classList.remove("wait");
+    img.addEventListener("load", here, { once: true });
+    img.addEventListener("error", here, { once: true });
+    dressImg(img, sec, ph, btn._big);
+    if (img.complete && img.naturalWidth) here();
     btn.appendChild(img);
 
     btn.addEventListener("click", () => openLightbox(sec, tileOrder[sec].indexOf(btn)));
@@ -3254,42 +3449,84 @@ let lbSec = null, lbIdx = 0;
 /* walks the order currently on screen, not the source list */
 function lbPhotos() { return shownOrder[lbSec] || SITE.collections[lbSec].photos; }
 
+/* The full-size files asked for lately, kept so a photo that was fetched
+   ahead is shown from the object that fetched it (no second request, no
+   frame of the soft thumbnail first). A dozen at most. */
+const lbFull = new Map();
+function fullImage(ph, now) {
+  let im = lbFull.get(ph.src);
+  if (!im) {
+    im = new Image();
+    im.decoding = "async";
+    if (now) im.fetchPriority = "high";      // the one being looked at, ahead of its neighbours
+    im.src = ph.src;
+    // one failed download mustn't leave that photo soft for the rest of the visit
+    im.addEventListener("error", () => { if (lbFull.get(ph.src) === im) lbFull.delete(ph.src); }, { once: true });
+    lbFull.set(ph.src, im);
+    if (lbFull.size > 12) lbFull.delete(lbFull.keys().next().value);
+  }
+  return im;
+}
+const loaded = (im) => !!im && im.complete && im.naturalWidth > 0;
+
 function preload(i) {
   const list = lbPhotos();
   const ph = list[(i + list.length) % list.length];
-  if (ph) new Image().src = ph.src;
+  if (ph) fullImage(ph);
 }
 
 function renderLightbox() {
   const ph = lbPhotos()[lbIdx];
-  // show the (already cached) thumb immediately, then swap in full-res
-  lbImg.src = ph.thumb || ph.src;
   lbImg.alt = ph.alt || ph.caption;
   lbImg.classList.toggle("lb-sized", !!ph.ar);
   if (ph.ar) lbImg.style.setProperty("--ar", String(ph.ar));
-  const next = new Image();
-  next.onload = () => {
-    if (lbPhotos()[lbIdx] !== ph) return;   // user already moved on
-    lbImg.src = next.src;
-  };
-  next.src = ph.src;
   lbCap.textContent = ph.caption;
   lbCap.dataset.gallery = SITE.collections[lbSec].title;   // shown when there's no caption
   lbPlace.textContent = ph.place || "";
   lbCount.textContent = `${lbIdx + 1} / ${lbPhotos().length}`;
-  preload(lbIdx + 1); preload(lbIdx - 1);
+
+  /* What's shown first is whatever is already in hand, best first: the full
+     file if it was fetched ahead, else the picture its tile in the grid is
+     showing (the thumb, or for a featured photo the full file itself). With
+     neither, the frame is emptied before the thumb is asked for: an <img>
+     goes on painting its old picture until the new one arrives, and the
+     frame has already taken the new photo's shape, so the last photo sat
+     there stretched into the next one's proportions for as long as the
+     download took. The neighbours are fetched once this one is in, not in
+     a three-way race with it. */
+  const full = fullImage(ph, true);
+  const neighbours = () => { preload(lbIdx + 1); preload(lbIdx - 1); };
+  if (loaded(full)) { lbImg.src = ph.src; neighbours(); return; }
+
+  const tile = (tileOrder[lbSec] || [])[lbIdx];
+  const tileImg = tile && tile._ph === ph ? tile.querySelector("img") : null;
+  if (loaded(tileImg)) lbImg.src = tileImg.currentSrc || tileImg.src;
+  else { lbImg.removeAttribute("src"); lbImg.src = ph.thumb || ph.src; }
+
+  const swap = () => {
+    if (lbPhotos()[lbIdx] !== ph) return;   // user already moved on
+    if (loaded(full)) lbImg.src = ph.src;
+    neighbours();
+  };
+  (full.decode ? full.decode() : Promise.reject()).then(swap, () => {
+    if (loaded(full)) swap(); else full.addEventListener("load", swap, { once: true });
+  });
 }
 
+let lbOpenedAt = 0;
 function openLightbox(sec, i) {
   lbSec = sec; lbIdx = i;
   renderLightbox();
   lightbox.showModal();
+  themeColor();
+  lbOpenedAt = performance.now();
 }
+lightbox.addEventListener("close", themeColor);
 
-function lbStep(delta) {
+function lbStep(delta, quiet) {
   lbIdx = (lbIdx + delta + lbPhotos().length) % lbPhotos().length;
   renderLightbox();
-  if (!REDUCED.matches) {
+  if (!REDUCED.matches && !quiet) {
     lbImg.animate([{ opacity: 0.3 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
   }
 }
@@ -3303,19 +3540,85 @@ lightbox.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft")  { e.preventDefault(); lbStep(-1); }
 });
 
-/* one pointer handler covers desktop click-to-advance, swipe, and edge taps */
-let swipeX = null, swipeY = null;
-lightbox.addEventListener("pointerdown", (e) => { swipeX = e.clientX; swipeY = e.clientY; });
+/* The photo comes with your finger. Sideways, let go past a sixth of the
+   screen (or flick) and it carries on out while the next one follows it in;
+   short of that it settles back. Pulled down, it shrinks towards the page
+   and lets go to close. One handler, so a click with a mouse and a tap on
+   either edge still step through as they always did. */
+let drag = null, slideIn = null;
+const photoAt = (x, y, k = 1, o = 1) => {
+  lbImg.style.translate = x || y ? `${x.toFixed(1)}px ${y.toFixed(1)}px` : "";
+  lbImg.style.scale = k === 1 ? "" : k.toFixed(3);
+  lightbox.style.setProperty("--lb-dim", o.toFixed(3));
+};
+lbImg.draggable = false;
+const zoomedIn = () => !!(window.visualViewport && visualViewport.scale > 1.02);
+// pinched in, one finger is for looking around the photo: that's the browser's
+if (window.visualViewport) visualViewport.addEventListener("resize", () => {
+  lightbox.style.touchAction = zoomedIn() ? "auto" : "";
+});
+function settlePhoto() {
+  const from = { translate: lbImg.style.translate || "0px 0px", scale: lbImg.style.scale || "1" };
+  photoAt(0, 0);
+  if (!REDUCED.matches) slideIn = lbImg.animate([from, { translate: "0px 0px", scale: "1" }], { duration: 260, easing: "cubic-bezier(.2,.9,.3,1)" });
+}
+function slideStep(delta, x) {
+  const out = -delta * innerWidth;
+  photoAt(0, 0);
+  if (REDUCED.matches) { lbStep(delta); return; }
+  const go = lbImg.animate([{ translate: `${x}px 0px` }, { translate: `${out}px 0px`, opacity: 0.4 }], { duration: 130, easing: "ease-in", fill: "forwards" });
+  go.onfinish = () => {
+    if (!lightbox.open) { go.cancel(); return; }
+    lbStep(delta, true);
+    go.cancel();
+    if (drag && drag.axis) return;               // already being pulled along by the next swipe
+    slideIn = lbImg.animate([{ translate: `${-out * 0.5}px 0px`, opacity: 0.2 }, { translate: "0px 0px", opacity: 1 }], { duration: 260, easing: "cubic-bezier(.16,1,.3,1)" });
+  };
+}
+lightbox.addEventListener("pointerdown", (e) => {
+  /* the second half of a double-click on a thumbnail lands here, on the
+     photo that click just opened, and used to count as "next": you got the
+     photo after the one you chose */
+  if (performance.now() - lbOpenedAt < 400 || zoomedIn()) { drag = null; return; }
+  if (!e.isPrimary) { if (drag && drag.axis) settlePhoto(); drag = null; return; }   // a second finger: a pinch
+  if (e.button) return;
+  drag = { x: e.clientX, y: e.clientY, axis: null, dx: 0, dy: 0, v: 0, t: e.timeStamp, onPhoto: e.target === lbImg, el: e.target };
+});
+lightbox.addEventListener("pointermove", (e) => {
+  if (!drag || !e.isPrimary || drag.el.closest("button")) return;
+  if (!e.buttons) { if (drag.axis) settlePhoto(); drag = null; return; }   // let go where we couldn't see it
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.axis) {
+    if (Math.hypot(dx, dy) < 9) return;
+    drag.axis = Math.abs(dx) > Math.abs(dy) ? "x" : dy > 0 ? "y" : "none";
+    try { lightbox.setPointerCapture(e.pointerId); } catch (_) {}   // follow it past the window's edge
+    if (slideIn) { slideIn.cancel(); slideIn = null; }              // a quick second swipe takes over from the first
+  }
+  const now = e.timeStamp, dt = Math.max(1, now - drag.t);
+  const d = drag.axis === "x" ? dx - drag.dx : dy - drag.dy;
+  drag.v = drag.v * 0.6 + (d / dt) * 0.4; drag.t = now;
+  drag.dx = dx; drag.dy = dy;
+  if (drag.axis === "x") photoAt(dx, 0);
+  else if (drag.axis === "y") {
+    const k = clamp(dy / innerHeight, 0, 1);
+    photoAt(dx * 0.6, Math.max(0, dy), 1 - k * 0.35, 1 - k * 1.1 < 0 ? 0 : 1 - k * 1.1);
+  }
+});
+lightbox.addEventListener("pointercancel", () => { if (drag && drag.axis) settlePhoto(); drag = null; });
 lightbox.addEventListener("pointerup", (e) => {
-  if (swipeX === null) return;
-  const dx = e.clientX - swipeX, dy = e.clientY - swipeY;
-  swipeX = swipeY = null;
-
-  if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-    lbStep(dx < 0 ? 1 : -1);          // swipe
+  const d = drag; drag = null;
+  if (!d || !e.isPrimary) return;
+  if (e.timeStamp - d.t > 90) d.v = 0;           // held still before letting go: not a flick
+  if (d.axis === "x") {
+    const far = Math.abs(d.dx) > Math.min(110, innerWidth / 6), flick = Math.abs(d.v) > 0.45 && Math.sign(d.v) === Math.sign(d.dx);
+    if (far || flick) { buzz(6); slideStep(d.dx < 0 ? 1 : -1, d.dx); } else settlePhoto();
     return;
   }
-  if (Math.abs(dx) > 8 || Math.abs(dy) > 8) return;   // drag, not a tap
+  if (d.axis === "y") {
+    if (d.dy > 110 || d.v > 0.55) { buzz(6); lightbox.close(); } else settlePhoto();
+    return;
+  }
+  if (d.axis) return;                            // upwards: nothing there
   if (e.target.closest("button") || e.target.closest("figcaption")) return;
 
   if (COARSE.matches) {
@@ -3326,6 +3629,7 @@ lightbox.addEventListener("pointerup", (e) => {
     lbStep(1);                         // click the photo to advance
   }
 });
+lightbox.addEventListener("close", () => { drag = null; photoAt(0, 0); });
 
 /* ------------------------------------------------------------
    fill static content from the manifest
@@ -3333,7 +3637,6 @@ lightbox.addEventListener("pointerup", (e) => {
 
 const aboutPh = SITE.about.photo;
 const aboutImg = $("#aboutPhoto");
-aboutImg.src = aboutPh.thumb || aboutPh.src;
 aboutImg.alt = aboutPh.alt || "";
 $("#aboutCaption").textContent = aboutPh.caption || "";
 $("#addrLocation").textContent = SITE.location;
@@ -3402,16 +3705,28 @@ contactForm.addEventListener("submit", (e) => {
     cfStatus.className = "form-status bad";
     return;
   }
+  // a reply has to be able to reach them
+  if (!contactForm.elements.email.validity.valid || !/^\S+@\S+\.\S+$/.test(email)) {
+    cfStatus.textContent = "That email address doesn't look right.";
+    cfStatus.className = "form-status bad";
+    contactForm.elements.email.focus();
+    return;
+  }
 
   const btn = $("#cfSend");
   btn.disabled = true;
   cfStatus.className = "form-status";
   cfStatus.textContent = "Sending…";
 
+  /* a stalled connection neither answers nor fails: without a limit the
+     button stayed disabled and "Sending…" stayed up for good */
+  const ctl = new AbortController();
+  const giveUp = setTimeout(() => ctl.abort(), 15000);
   fetch("/", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(new FormData(contactForm)).toString(),
+    signal: ctl.signal,
   })
     .then((r) => { if (!r.ok) throw new Error(r.status); })
     .then(() => {
@@ -3422,10 +3737,10 @@ contactForm.addEventListener("submit", (e) => {
     })
     .catch(() => {
       cfStatus.textContent =
-        "That didn't send. You can reach me directly using the address on the right.";
+        "That didn't send. You can reach me directly: the address is behind Show email.";
       cfStatus.className = "form-status bad";
     })
-    .finally(() => { btn.disabled = false; });
+    .finally(() => { clearTimeout(giveUp); btn.disabled = false; });
 });
 
 /* ------------------------------------------------------------
@@ -3458,16 +3773,24 @@ try { setNight(localStorage.getItem("fieldnotes-night") === "1", false); } catch
 
 /* ResizeObserver rather than window.resize: it also catches mobile
    browser chrome collapsing, which changes dvh without a resize event. */
-let resizeT = null;
+let resizeT = null, sizedFor = innerWidth + "x" + innerHeight;
 new ResizeObserver(() => {
   clearTimeout(resizeT);
   resizeT = setTimeout(() => {
+    /* it reports once on being switched on, with nothing changed: the whole
+       layout was being redone 140ms after boot, and on a deep link every
+       photo re-packed mid-cascade */
+    const now = innerWidth + "x" + innerHeight;
+    if (now === sizedFor) return;
+    sizedFor = now;
     applyLayout(true); setHint(); updateSignpost();
     replaceOpenGalleries();
   }, 140);
 }).observe(stage);
 
 route();                       // honor deep links like index.html#/peaks
+// one small file, fetched in a quiet moment so About opens with its photo in place
+whenIdle(() => { aboutImg.src = aboutPh.thumb || aboutPh.src; });
 whenIdle(loadAlps);            // the Peaks & Wilds doorway draws with the ski game's ranges
 requestAnimationFrame((t) => { lastT = t; requestAnimationFrame(tick); });
 requestAnimationFrame(() => document.body.classList.add("loaded"));

@@ -4,3 +4,5 @@ dist/
 .DS_Store
 *.log
 photo-captions.xlsx
+tools/captions.json
+tools/captions.json.tmp

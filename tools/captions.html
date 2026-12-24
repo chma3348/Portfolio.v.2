@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Captions · Field Notes</title>
+<!--
+  A page for writing captions, not part of the site (netlify.toml keeps
+  /tools/ private). Open it through the local preview server:
+
+      http://localhost:8123/tools/captions.html
+
+  Everything you type is saved to tools/captions.json as you go (and kept in
+  this browser too, in case the server isn't running). Claude then copies
+  the lot into photos.js.
+-->
+<style>
+  @font-face { font-family: "Kalam"; font-weight: 400; font-display: swap; src: url("../fonts/kalam-400-latin.woff2") format("woff2"); }
+  @font-face { font-family: "Kalam"; font-weight: 700; font-display: swap; src: url("../fonts/kalam-700-latin.woff2") format("woff2"); }
+  @font-face { font-family: "Special Elite"; font-display: swap; src: url("../fonts/special-elite-400-latin.woff2") format("woff2"); }
+  :root {
+    --paper: oklch(0.972 0.002 250);
+    --paper-warm: oklch(0.945 0.004 250);
+    --ink: oklch(0.25 0.012 270);
+    --muted: oklch(0.45 0.012 270);
+    --pencil: oklch(0.78 0.008 260);
+    --crimson: oklch(0.52 0.17 27);
+    --green: oklch(0.5 0.11 150);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--paper); color: var(--ink); font-family: "Special Elite", ui-monospace, monospace; font-size: 15px; }
+  button, input { font: inherit; color: inherit; }
+
+  header {
+    position: sticky; top: 0; z-index: 2;
+    background: oklch(0.972 0.002 250 / 0.94);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    border-bottom: 2px dashed var(--pencil);
+    padding: 16px clamp(16px, 4vw, 40px) 12px;
+  }
+  .top { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
+  h1 { font-family: Kalam, cursive; font-weight: 700; font-size: 2rem; line-height: 1; }
+  .progress { color: var(--muted); }
+  .progress b { color: var(--ink); font-weight: normal; }
+  .status { margin-left: auto; font-size: 0.85rem; color: var(--muted); }
+  .status.ok::before { content: "● "; color: var(--green); }
+  .status.warn { color: var(--crimson); }
+  .status.warn::before { content: "● "; }
+  .bar { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 0.9rem; }
+  .bar a { color: var(--ink); }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .help { color: var(--muted); font-size: 0.85rem; margin-top: 8px; max-width: 80ch; line-height: 1.5; }
+
+  main { padding: 8px clamp(16px, 4vw, 40px) 120px; max-width: 1100px; }
+  h2 { font-family: Kalam, cursive; font-weight: 700; font-size: 1.6rem; margin: 34px 0 6px; scroll-margin-top: 150px; }
+  h2 small { font-family: "Special Elite", monospace; font-weight: normal; font-size: 0.85rem; color: var(--muted); margin-left: 10px; }
+
+  .row {
+    display: grid; grid-template-columns: 190px 1fr; gap: 6px 22px; align-items: center;
+    padding: 14px 0; border-bottom: 1px solid oklch(0.9 0.004 250);
+  }
+  .row.hide { display: none; }
+  .thumb {
+    grid-row: span 3; width: 190px; height: 130px; padding: 0; border: 0; cursor: zoom-in;
+    background: var(--paper-warm); border-radius: 3px; overflow: hidden;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .file { font-size: 0.78rem; color: var(--muted); display: flex; gap: 10px; align-items: baseline; }
+  .file .done { color: var(--green); }
+  .field { display: grid; grid-template-columns: 70px 1fr; align-items: baseline; gap: 10px; }
+  .field span { font-size: 0.8rem; color: var(--muted); }
+  .field input {
+    width: 100%; background: transparent; border: 0; border-bottom: 2px solid var(--pencil);
+    padding: 4px 2px 5px; font-size: 16px;
+  }
+  .field input:focus { outline: none; border-bottom-color: var(--crimson); }
+  .field input.cap { font-family: Kalam, cursive; font-size: 1.25rem; padding-bottom: 2px; }
+  .field input::placeholder { color: oklch(0.7 0.008 260); }
+  .count { font-size: 0.72rem; color: var(--muted); text-align: right; grid-column: 2; min-height: 1em; }
+  .count.long { color: var(--crimson); }
+
+  .zoom {
+    position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
+    background: oklch(0.16 0.01 285 / 0.86); cursor: zoom-out; padding: 24px;
+  }
+  .zoom[hidden] { display: none; }
+  .zoom img { max-width: 100%; max-height: 100%; box-shadow: 0 20px 60px oklch(0 0 0 / 0.5); }
+
+  @media (max-width: 640px) {
+    .row { grid-template-columns: 1fr; }
+    .thumb { grid-row: auto; width: 100%; height: 220px; }
+    .field { grid-template-columns: 1fr; gap: 2px; }
+    .count { grid-column: 1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Captions</h1>
+    <p class="progress" id="progress"></p>
+    <p class="status" id="status" role="status">loading…</p>
+  </div>
+  <nav class="bar" id="bar">
+    <label><input type="checkbox" id="onlyEmpty"> only show photos without a caption</label>
+  </nav>
+  <p class="help">
+    Caption: a few words in your own voice. It shows in handwriting under the photo when it's opened.
+    Place: where it was taken. It shows in type beside the caption. Both are optional; leave anything blank.
+    Press Enter to jump to the next box. It saves as you type.
+  </p>
+</header>
+
+<main id="list"></main>
+
+<div class="zoom" id="zoom" hidden><img alt=""></div>
+
+<script src="../photos.js"></script>
+<script>
+(() => {
+  const SAVE_URL = "captions.json";
+  const LS = "fieldnotes-captions";
+  const GROUPS = [
+    ["peaks", "Peaks & Wilds"],
+    ["journeys", "Journeys"],
+    ["portraits", "Good Company"],
+  ];
+  const fileOf = (ph) => (ph.src || ph.thumb).split("/").pop();
+  const $ = (s) => document.querySelector(s);
+
+  // every photo once, in gallery order, plus the About photo
+  const photos = [];
+  for (const [key, title] of GROUPS) {
+    for (const ph of SITE.collections[key].photos) photos.push({ group: title, file: fileOf(ph), ph });
+  }
+  photos.push({ group: "About page", file: fileOf(SITE.about.photo), ph: SITE.about.photo });
+
+  // what's on the site now is the starting point
+  let data = { updated: 0, captions: {} };
+  for (const { file, ph } of photos) data.captions[file] = { caption: ph.caption || "", place: ph.place || "" };
+
+  const status = $("#status");
+  const setStatus = (text, kind) => { status.textContent = text; status.className = "status " + (kind || ""); };
+
+  async function load() {
+    let fromFile = null, fromBrowser = null;
+    try {
+      const r = await fetch(SAVE_URL, { cache: "no-store" });
+      if (r.ok) fromFile = await r.json();
+    } catch (_) {}
+    try { fromBrowser = JSON.parse(localStorage.getItem(LS) || "null"); } catch (_) {}
+    // whichever was saved last wins (the browser copy is newer if the server was off)
+    const best = [fromFile, fromBrowser].filter(Boolean).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+    if (best) for (const [f, v] of Object.entries(best.captions || {})) {
+      if (data.captions[f]) data.captions[f] = { caption: v.caption || "", place: v.place || "" };
+    }
+    data.updated = best ? best.updated || 0 : 0;
+  }
+
+  let saveT = 0, saving = false, again = false;
+  function queueSave() {
+    data.updated = Date.now();
+    try { localStorage.setItem(LS, JSON.stringify(data)); } catch (_) {}
+    setStatus("saving…");
+    clearTimeout(saveT);
+    saveT = setTimeout(save, 500);
+  }
+  async function save() {
+    if (saving) { again = true; return; }
+    saving = true;
+    try {
+      const r = await fetch(SAVE_URL, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+      });
+      if (!r.ok) throw new Error(r.status);
+      setStatus("saved", "ok");
+    } catch (_) {
+      setStatus("saved in this browser only: start the preview server to save to the project", "warn");
+    }
+    saving = false;
+    if (again) { again = false; save(); }
+  }
+
+  function progress() {
+    const n = photos.filter((p) => data.captions[p.file].caption || data.captions[p.file].place).length;
+    $("#progress").innerHTML = `<b>${n}</b> of ${photos.length} done`;
+  }
+
+  function render() {
+    const list = $("#list");
+    const links = [];
+    let group = null;
+    photos.forEach((p, i) => {
+      if (p.group !== group) {
+        group = p.group;
+        const id = "g-" + i;
+        const n = photos.filter((q) => q.group === group).length;
+        const h = document.createElement("h2");
+        h.id = id; h.innerHTML = `${group}<small>${n} photo${n > 1 ? "s" : ""}</small>`;
+        list.appendChild(h);
+        const a = document.createElement("a");
+        a.href = "#" + id; a.textContent = group;
+        links.push(a);
+      }
+      const v = data.captions[p.file];
+      const row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = `
+        <button class="thumb" type="button" aria-label="See ${p.file} larger"><img loading="lazy" decoding="async" alt=""></button>
+        <p class="file"><span>${p.file}</span><span class="done"></span></p>
+        <label class="field"><span>caption</span><input class="cap" maxlength="90" placeholder="a few words…" autocomplete="off"></label>
+        <label class="field"><span>place</span><input class="place" maxlength="70" placeholder="e.g. Annapurna, Nepal" autocomplete="off"></label>
+        <p class="count"></p>`;
+      row.querySelector("img").src = "../" + (p.ph.thumb || p.ph.src);
+      const cap = row.querySelector(".cap"), place = row.querySelector(".place");
+      const count = row.querySelector(".count"), done = row.querySelector(".done");
+      cap.value = v.caption; place.value = v.place;
+      const mark = () => {
+        done.textContent = cap.value.trim() || place.value.trim() ? "✓" : "";
+        const len = cap.value.length;
+        count.textContent = len > 45 ? `${len} letters: shorter reads better under a photo` : "";
+        count.className = "count" + (len > 45 ? " long" : "");
+      };
+      mark();
+      const update = () => {
+        data.captions[p.file] = { caption: cap.value.trim(), place: place.value.trim() };
+        mark(); progress(); queueSave();
+      };
+      cap.addEventListener("input", update);
+      place.addEventListener("input", update);
+      row.querySelector(".thumb").addEventListener("click", () => {
+        const z = $("#zoom"); z.querySelector("img").src = "../" + (p.ph.src || p.ph.thumb); z.hidden = false;
+      });
+      p.row = row;
+      list.appendChild(row);
+    });
+    $("#bar").prepend(...links);     // jump links to each gallery, before the checkbox
+
+    // Enter goes to the next box, down the whole list
+    list.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.target.tagName !== "INPUT") return;
+      e.preventDefault();
+      const boxes = [...list.querySelectorAll(".row:not(.hide) input")];
+      const next = boxes[boxes.indexOf(e.target) + (e.shiftKey ? -1 : 1)];
+      if (next) { next.focus(); next.scrollIntoView({ block: "center", behavior: "smooth" }); }
+    });
+  }
+
+  $("#zoom").addEventListener("click", () => { $("#zoom").hidden = true; });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") $("#zoom").hidden = true; });
+  $("#onlyEmpty").addEventListener("change", (e) => {
+    for (const p of photos) {
+      const v = data.captions[p.file];
+      p.row.classList.toggle("hide", e.target.checked && !!(v.caption || v.place));
+    }
+  });
+
+  load().then(() => {
+    render(); progress();
+    setStatus(location.protocol === "file:" ? "open this through the preview server to save" : "ready", location.protocol === "file:" ? "warn" : "ok");
+  });
+})();
+</script>
+</body>
+</html>

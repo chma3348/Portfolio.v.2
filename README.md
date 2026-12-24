@@ -144,6 +144,17 @@ Two deliberate differences from the original:
 - Under `prefers-reduced-motion` the shuffle still happens but the photos arrive
   at once instead of cascading.
 
+**Which file a photo loads.** Three sizes, and the browser picks (`dressImg()`):
+the 700px thumb, a sharper in-between WebP for high-density screens (an upright
+photo's thumb is 466px wide, stretched over about 1,050 on a phone), and the full
+file only for a featured photo on a big sharp screen. The order is settled, and
+the first six start downloading, as soon as you head for a landmark
+(`warmGallery()`), and the opening scenes use those same files. Until each
+arrives its place is held in the photo's own three colours, top to bottom.
+
+**The viewer** follows your finger: sideways to the next photo, down to put it
+back on the page, and pinched in it leaves the finger to the browser.
+
 The knobs are `STAGGER_MS` and the `.ph` transition in
 [styles.css](styles.css) — change both together if you want a different pace.
 
@@ -165,6 +176,34 @@ bouncing) all on one clock that speeds up with him. He has a shadow, which stays
 on the ground when he jumps, and kicks up dust when he lands. Splooting, both
 hind legs stretch back at you, pads up; coming home he's face on and up on the
 same long legs, ears up, tongue out.
+
+## How the runner plays
+
+The things good lane runners get right, in Felix's terms. All in
+[runner.js](runner.js):
+
+- **It forgives you** (`EARLY`, `jump()`, `duck()`). A press up to a fifth of a
+  second early is kept and used the moment he lands. Down in mid-air drops him
+  straight into the sploot; up during a sploot gets him up and over. These used
+  to be ignored, which reads as the game's mistake rather than yours.
+- **Bones** hang in the arc of a jump (`boneArc()`), over logs and over empty
+  trail, so there's a reason to jump from the first few metres. Twelve fill the
+  meter and he gets **the zoomies**: about four seconds flat out, corners taken
+  for him, logs and branches going to splinters, and a beat of grace after.
+- **Obstacles start at about 155 m**, branches at about 375 m (`PHASES`). They
+  used to start at 375 m and 675 m, further than most people got. Generated
+  trails never put two closer than about 0.9 seconds apart at any speed.
+- **Weight.** He stretches as he springs and gives as he lands, and the camera
+  dips on a spring. A crash holds for half a second before the card covers it,
+  so you see what you hit.
+- **A flag** stands where your best run ended, in the ski game too.
+
+## Haptics
+
+`buzz()` in [game.js](game.js), shared with both games: taps, landings by how
+heavy they were, bones and snowflakes, rail posts passing, the avalanche closing
+in, petting Felix, the field-trip stamp. Android only. No iPhone browser lets a
+web page vibrate the phone, so there it does nothing.
 
 ## The runner's world
 
@@ -428,6 +467,8 @@ of it changes the terrain, so the fairness audit never sees it.
   on top of the camera, never into it, and never a shake). Callouts like
   "perfect!" ride along with you, or at speed they vanish behind you.
 - **Close calls.** Clear a rock by under `CLOSE_CALL` units for a bonus.
+- **Clean sweeps.** Collect every flake in a string for a bonus that also
+  refills the combo window.
 - **Snowflakes.** A hop's worth strung over clean stretches, plus a line
   through every crevasse jump and big-air arc. They sit a hop above the
   snow, so you have to jump for them.
@@ -768,14 +809,15 @@ desktop both give you about 1.2 seconds of warning.
 
 ## Your photos
 
-`photos/` holds two web-sized copies of each photograph:
+`photos/` holds three web-sized copies of each photograph:
 
 - `photos/full/` — 1600px, for the full-screen viewer
 - `photos/thumb/` — 700px, for the gallery grid
+- `photos/mid/` — the same grid on sharp screens (WebP, 1100px wide, 880 for upright ones)
 
 **Your originals were not touched.** They're still in
 `Portfolio-V1.1-main/images/` at full 2048px resolution. The derivatives here
-total ~44MB versus 280MB of originals, which is what makes the galleries quick.
+total ~51MB versus 280MB of originals, which is what makes the galleries quick.
 
 Six photographs appeared in both the Landscape and Travel folders. Each is now
 in one gallery only, chosen by what it actually shows:
@@ -804,10 +846,16 @@ sips -Z 1600 -s format jpeg -s formatOptions 60 NEW.jpg --out photos/full/NEW.jp
 sips -Z 700 -s format jpeg -s formatOptions 60 NEW.jpg --out photos/thumb/NEW.jpg
 ```
 
+   Then let the script do the rest. It puts your name in them (stripping
+   camera serial numbers and anything a previous owner left in the camera; the
+   pixels are untouched), makes the in-between size, and records the photo's
+   shape and colours in photos.js:
+
+```bash
+python3 tools/prepare-photos.py NEW.jpg
+```
+
 2. Add a `p("NEW.jpg")` line to the right list in [photos.js](photos.js).
-3. Add the thumb's pixel size to `THUMB_SIZES` at the bottom of the same file
-   (`sips -g pixelWidth -g pixelHeight photos/thumb/NEW.jpg`). Skipping this
-   won't break anything — that photo just loads without its space reserved.
 
 ### Captioning
 
@@ -815,8 +863,11 @@ sips -Z 700 -s format jpeg -s formatOptions 60 NEW.jpg --out photos/thumb/NEW.jp
 Both optional, and they only show in the full-screen viewer: the caption in
 handwriting, the place in type. Without them the viewer shows the gallery's name.
 
-To caption a lot at once, `photo-captions.xlsx` (kept out of git) lists every
-photo with a thumbnail and columns for place and caption.
+To caption a lot at once, open **http://localhost:8123/tools/captions.html**
+with the preview server running: every photo in a list, with a box for the
+caption and one for the place. It saves to `tools/captions.json` as you type
+(kept out of git, and `/tools/` is blocked on the live site); then copy the
+values into the `p(...)` lines in photos.js.
 
 ### Choosing the big ones
 
@@ -830,6 +881,25 @@ all of them.
 Everything personal lives at the top of [photos.js](photos.js): your name,
 tagline, email, location, Felix's name and the GoatCounter code. The copyright
 year fills itself in. The About text is in [index.html](index.html).
+
+## The gauntlet
+
+With the preview server running:
+
+```bash
+node tools/gauntlet.js
+```
+
+It opens the site in a real (hidden, throwaway) Chrome and goes through the lot
+in a minute or two: every page at five screen sizes, the photo viewer, the
+contact form (nothing is sent), every easter egg, both ways off the map, and both
+games, played by a bot on a machine slowed four times. It checks for errors,
+overflow, stuck scenes, dead Back-button entries, photos downloaded twice, dropped
+frames and anything left running. Add a word to run only matching checks
+(`node tools/gauntlet.js ski`), or `--shots` to save pictures.
+
+It has already earned its keep: `body:has(dialog[open])` looked harmless in
+styles.css and cost more than half of every frame in both games.
 
 ## Deploying
 
@@ -882,5 +952,6 @@ The "Powered by Netlify" badge is switched off in the project's settings.
 | `photos.js` | **your details and the photo manifest** — the file you'll edit |
 | `photos/` | web-sized copies of your photographs |
 | `fonts/` | the two typefaces (Kalam, Special Elite), hosted here so the page never waits on Google's servers; declared at the top of `styles.css`, preloaded in `index.html`, cached for a year |
+| `tools/` | for you, never on the live site: the captions page, `prepare-photos.py`, and `gauntlet.js` |
 | `dev-server.py` | local preview server with caching off (not deployed) |
 | `PRODUCT.md` | design brief / project context |
