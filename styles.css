@@ -1608,8 +1608,10 @@ body.running-game { overflow: hidden; }
   --pencil: oklch(0.5 0.014 262);
   --crimson: oklch(0.68 0.155 30);
 }
-#runner { transition: background-color 2.4s ease; }
-#runner.rk-night #rkSky { transition: fill 2.4s ease; }
+/* quick: the ink flips at once, and a slow fade behind it passed through a
+   grey neither could be read against */
+#runner { transition: background-color 0.5s ease; }
+#runner.rk-night #rkSky { transition: fill 0.5s ease; }
 
 /* ---------- hud ---------- */
 
@@ -1640,6 +1642,31 @@ body.running-game { overflow: hidden; }
 .rk-pb[hidden] { display: none; }
 .rk-pb-hit { color: var(--crimson); }
 
+/* what stands in the way: solid paper and the heaviest line in the picture,
+   with a crimson foot on boulders, the same warning the ski run uses */
+.st-fill, .st-body { fill: var(--paper); }
+.st-body { stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+.st-shade { fill: var(--ink); fill-opacity: 0.42; }
+.st-line { fill: none; stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
+.st-thin { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.st-ink { fill: var(--ink); }
+.st-cut { fill: none; stroke: var(--paper); stroke-width: 1.8; stroke-linecap: round; }
+.st-red { fill: none; stroke: var(--crimson); stroke-width: 4.5; stroke-linecap: round; }
+.rk-obst-trunk .log-body, .rk-obst-trunk .log-cap-l, .rk-obst-trunk .log-cap-r { fill: color-mix(in oklab, var(--ink) 30%, var(--paper)); }
+.rk-obst-trunk .log-grain { opacity: 0.8; }
+.fl-fill { fill: color-mix(in oklab, var(--ink) 13%, var(--paper)); }
+.fl-line { fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+.fl-in { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; opacity: 0.6; }
+.rk-obst-pit .fl-fill { fill: color-mix(in oklab, var(--ink) 72%, var(--paper)); }
+.rk-obst-pit .fl-in { stroke: var(--paper); opacity: 0.35; }
+.rk-obst-puddle .fl-line { stroke-width: 1.8; opacity: 0.7; }
+.rk-cliff { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; opacity: 0.55; }
+.rk-planks { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; opacity: 0.75; }
+/* night turns ink pale, and a hole must still be the darkest thing there */
+#runner.rk-night .rk-obst-pit .fl-fill { fill: oklch(0.11 0.012 265); }
+#runner.rk-night .rk-obst-pit .fl-in { stroke: var(--ink); opacity: 0.4; }
+.rk-snow { fill: none; stroke: color-mix(in oklab, var(--ink) 55%, var(--paper)); stroke-width: 3.4; stroke-linecap: round; opacity: 0; }
+
 /* bones, and how close he is to the zoomies */
 .rk-bones {
   position: absolute;
@@ -1657,6 +1684,37 @@ body.running-game { overflow: hidden; }
 .rk-meter { width: 58px; height: 5px; border-radius: 3px; background: color-mix(in oklab, var(--ink) 16%, transparent); overflow: hidden; }
 .rk-meter b { display: block; height: 100%; background: var(--crimson); transform: scaleX(0); transform-origin: 0 50%; }
 #runner.rk-zoom .rk-bones svg path { fill: var(--crimson); }
+/* ---------- the ski run's encounters and places ---------- */
+.sk-ball circle { fill: var(--paper); stroke: var(--ink); stroke-width: 4; }
+.sk-ball path { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
+.sk-rival { opacity: 0.62; }
+.sk-rival .sk-pack { fill: var(--ink-muted); }
+.sk-finish-cloth { fill: var(--crimson); stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+.sk-finish text { font-family: var(--hand); font-weight: 700; font-size: 17px; fill: var(--paper); }
+.sk-ice { fill: color-mix(in oklab, var(--ink) 15%, var(--paper)); }
+.sk-glint { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; opacity: 0.4; }
+.sk-crack { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.sk-hole { fill: color-mix(in oklab, var(--ink) 38%, var(--paper)); }
+.sk-ribbon { fill: var(--crimson); }
+.sk-house { fill: var(--paper); stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+.sk-panes { fill: color-mix(in oklab, var(--crimson) 24%, var(--paper)); stroke: var(--ink); stroke-width: 1.8; }
+.sk-yeti { fill: var(--paper); stroke: var(--ink-muted); stroke-width: 2.4; stroke-linejoin: round; }
+.sk-yeti-line { fill: none; stroke: var(--ink-muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.sk-yeti-arm { stroke-width: 6; }
+.sk-yeti-eye { fill: var(--ink-muted); }
+.sk-yeti-wave { transform-box: fill-box; transform-origin: 0 100%; animation: sk-hello 520ms ease-in-out infinite alternate; }
+@keyframes sk-hello { from { transform: rotate(-14deg); } to { transform: rotate(16deg); } }
+.sk-balloon-red { fill: var(--crimson); fill-opacity: 0.75; stroke: var(--ink-muted); stroke-width: 2; }
+.sk-aurora { fill: none; stroke: var(--crimson); stroke-width: 34; stroke-linecap: round; opacity: 0.13; }
+.sk-aurora-1 { stroke: oklch(0.8 0.13 160); opacity: 0.2; }
+.sk-aurora-2 { stroke: oklch(0.72 0.12 250); opacity: 0.15; }
+.sk-place {
+  position: absolute; left: 50%; top: 58%; translate: -50% 0; white-space: nowrap;      /* clear of the trick names up top and the tips below */
+  font-family: var(--hand); font-weight: 700; font-size: clamp(1.15rem, 0.95rem + 1.2vw, 1.7rem); color: var(--ink-muted);
+  pointer-events: none; animation: rk-shout-in 400ms var(--ease-out-quint);
+}
+.sk-place[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .sk-yeti-wave { animation: none; } }
 .sk-flag text {
   font-family: var(--hand); font-weight: 700; font-size: 17px; fill: var(--crimson); }
 .sk-flag-cloth { fill: var(--crimson); stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
@@ -1859,7 +1917,9 @@ body.running-game { overflow: hidden; }
   color: var(--crimson); pointer-events: none;
   animation: rk-shout-in 400ms var(--ease-out-quint);
 }
+.rk-shout { width: max-content; max-width: calc(100% - 32px); text-align: center; text-wrap: balance; }
 .rk-shout[hidden] { display: none; }
+@media (max-width: 720px) and (max-height: 760px) and (orientation: portrait) { .rk-shout { top: 36%; } }
 @keyframes rk-shout-in { from { opacity: 0; scale: 0.7; } to { opacity: 1; scale: 1; } }
 
 /* ---------- three seconds to go again ---------- */
@@ -2118,8 +2178,8 @@ body.arriving #hikerWalk, body.arriving #hikerSit, body.arriving #zzz { display:
   --pencil:     oklch(0.5 0.014 262);
   --crimson:    oklch(0.68 0.155 30);
 }
-#skirun { transition: background-color 3s ease; }
-#skirun.sk-night #skSky, #skirun.sk-night-start #skSky { transition: fill 3s ease; }
+#skirun { transition: background-color 0.6s ease; }      /* quick, as in the runner: a slow one passes through an unreadable grey */
+#skirun.sk-night #skSky, #skirun.sk-night-start #skSky { transition: fill 0.6s ease; }
 
 /* ---------- hud ---------- */
 

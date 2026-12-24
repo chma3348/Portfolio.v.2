@@ -6,7 +6,7 @@
    Walk into the edge of the map and hold. A squirrel breaks cover,
    Felix goes after it, and the trail takes over.
 
-     ← →   take the corner (one press, it snaps)
+     ← →   step across to the next track; at a corner, take it
      ↑     jump the log
      ↓     sploot under the branch
      esc   call him back
@@ -16,9 +16,9 @@
    One life. The run ends, you get three seconds to go again, and if
    you don't he comes trotting back and you're on the map.
 
-   DIFFICULTY comes on in stages rather than all at once — see PHASES.
-   Long empty straights first, then corners, then logs, then branches,
-   and only after all that does it start to tighten.
+   DIFFICULTY is laid out by the clock, not the metre (see "THE TRACK").
+   One new thing at a time to begin with, then combinations, then less and
+   less time between them, in waves with room to breathe in between.
 
    HOW THE VIEW WORKS
    The trail is a centreline in world space (x east, z north) of straight
@@ -42,11 +42,24 @@ window.Runner = (function () {
   /* ---------- the view ---------- */
 
   const FOCAL = 520, CAM_BACK = 62, CAM_HEIGHT = 42;
-  const CAM_SWING = 0.115, NEAR = 12, HALF_W = 24, SEE_AHEAD = 460;
+  const CAM_SWING = 0.115, NEAR = 12, HALF_W = 24, SEE_AHEAD = 560;
 
   /* ---------- pace ---------- */
 
-  const SPEED_0 = 128, SPEED_TOP = 320, SPEED_OVER = 7000;
+  /* Quick to pick up, then a long slow climb that never quite stops. Going by
+     the clock means everything below can be laid out in seconds, which is what
+     a player feels; at a fixed spacing in metres the same course is a stroll
+     at the start and a wall at the end. Tabulated once, both ways round. */
+  const SPEED_0 = 128, SPEED_GAIN = 252, SPEED_TAU = 55;
+  const vAtT = (t) => SPEED_0 + SPEED_GAIN * (1 - Math.exp(-Math.max(0, t) / SPEED_TAU));
+  const sAtT = (t) => (SPEED_0 + SPEED_GAIN) * t - SPEED_GAIN * SPEED_TAU * (1 - Math.exp(-t / SPEED_TAU));
+  function timeAt(s) {                 // seconds into the run at this point (Newton: sAtT is smooth and rising)
+    if (s <= 0) return 0;
+    let t = s / 200;
+    for (let i = 0; i < 7; i++) t = Math.max(0, t - (sAtT(t) - s) / vAtT(t));
+    return t;
+  }
+  const speedAt = (s) => vAtT(timeAt(s));
 
   /* ---------- the moves ---------- */
 
@@ -60,27 +73,28 @@ window.Runner = (function () {
   const EARLY = 0.20, DROP_S = 0.085;
   const STAND_H = 16, DUCK_H = 7;
   const OB_LINGER = 26;                 // how far past him an obstacle is still drawn
-  const LOG = { y0: 0, y1: 11 };
-  const BRANCH = { y0: 13, y1: 34 };
 
-  /* ---------- how it gets harder ----------
-     Each stage adds exactly one new thing, so there's always a stretch
-     to learn it on before the next arrives. */
-  const PHASES = [
-    { until: 620,  straight: [380, 520], logs: false, branches: false },  // to ~155m
-    { until: 1500, straight: [330, 470], logs: true,  branches: false, gap: [330, 460] },  // to ~375m
-    { until: 2700, straight: [300, 440], logs: true,  branches: true,  gap: [280, 400] },  // to ~675m
-    { until: 4300, straight: [235, 370], logs: true,  branches: true,  gap: [225, 330] },
-  ];
-  function phaseAt(s) {
-    for (const p of PHASES) if (s < p.until) return p;
-    const d = Math.min(1, (s - 4300) / 4500);       // and then it tightens
-    return {
-      straight: [lerp(220, 145, d), lerp(340, 235, d)],
-      logs: true, branches: true,
-      gap: [lerp(210, 125, d), lerp(310, 175, d)],
-    };
-  }
+  /* Three tracks along the trail. Between corners, left and right step across
+     them, so most things can be gone over, under or round, and which is best
+     depends on what's behind it. */
+  const LANE = 15;
+  const ALL = [1, 1, 1];
+
+  /* What's in the way. y0..y1 is the band it fills, `len` how far it runs
+     along the trail, `soft` something he stumbles through rather than into. */
+  const KIND = {
+    log:     { y0: 0,  y1: 11, why: "clipped a log" },
+    roller:  { y0: 0,  y1: 12, why: "flattened by a rolling log" },
+    trunk:   { y0: 0,  y1: 60, why: "ran into a fallen tree" },
+    branch:  { y0: 13, y1: 34, why: "caught a branch" },
+    rock:    { y0: 0,  y1: 60, why: "met a boulder" },
+    snowman: { y0: 0,  y1: 60, why: "hugged a snowman" },
+    deer:    { y0: 0,  y1: 60, why: "surprised a deer" },
+    stream:  { y0: 0,  y1: 2,  why: "went for a swim" },
+    pit:     { y0: 0,  y1: 2,  why: "off the edge" },
+    puddle:  { y0: 0,  y1: 1.5, soft: "splash!" },
+    cone:    { y0: 0,  y1: 6,  soft: "oof!" },
+  };
 
   /* ---------- bones ----------
      Something to want as well as things to avoid. A string of them hangs in
@@ -88,7 +102,7 @@ window.Runner = (function () {
      reason to jump from the first few metres, and the best line through a
      log is the one that collects the lot. Fill the meter and he gets the
      zoomies: a few seconds flat out, through logs, branches and corners. */
-  const BONE_R = 9, ZOOM_AT = 12, ZOOM_S = 4.2, ZOOM_SPEED = 0.55;
+  const BONE_R = 9, ZOOM_AT = 14, ZOOM_S = 4.2, ZOOM_SPEED = 0.55;
 
   const STEP = 7, CORNER_R = 44;
   const INTRO_MS = 2700, OVER_WAIT_MS = 3000, RECALL_MS = 2600;
@@ -117,6 +131,10 @@ window.Runner = (function () {
   let dropT = -1, dropFrom = 0, early = null, earlyT = 0;   // see EARLY
   let bones = [], boneN = 0, meter = 0, zoomT = 0, zoomK = 0, graceT = 0;
   let dip = 0, dipV = 0, squash = 0, cardT = -1, lastFlag = 0;
+  let lane = 0, laneX = 0, laneV = 0, camLat = 0, slowT = 0;
+  let zones = [], bridges = [], hunts = [], hunt = null, zoneNow = "", nightNow = false, startNight = false;
+  let wentIn = null, sink = 0;
+  let clock = 0, quiet = false;        // quiet: played by the test, nothing drawn or shaken
   let squirrel = { s: 0, off: 0, gone: false };
   let onExit = null, trees = [], marks = [], overTimer = 0;
   const TREE_N = 46, TREE_GAP = 19;      // the woods, either side
@@ -137,38 +155,19 @@ window.Runner = (function () {
 
   /* ---------- laying track ---------- */
 
-  function addStraight(len, clear) {
-    const startS = endS;
+  function addStraight(len) {
     let d = 0;
     while (d < len) {
       endX += Math.sin(endTh) * STEP; endZ += Math.cos(endTh) * STEP;
       endS += STEP; d += STEP;
       track.push({ x: endX, z: endZ, th: endTh, s: endS });
     }
-    const ph = phaseAt(startS);
-    if (clear || (!ph.logs && !ph.branches)) {
-      // nothing to dodge: a string or two to jump for
-      if (startS > 0 && len > 260) {
-        const mid = startS + len * 0.5;
-        if (len > 400 && Math.random() < 0.6) { boneArc(mid - 95); boneArc(mid + 95); } else boneArc(mid);
-      }
-      return;
-    }
-    let at = startS + 120;
-    const stop = endS - 110;                 // never crowd the corner itself
-    while (at < stop) {
-      const kind = ph.branches && Math.random() < 0.45 ? "branch" : "log";
-      obstacles.push({ s: at, kind, passed: false });
-      if (Math.random() < 0.6) { if (kind === "log") boneArc(at); else for (const d of [-14, 0, 14]) addBone(at + d, 4); }
-      at += rand(ph.gap[0], ph.gap[1]);
-    }
   }
-
-  const addBone = (s, y) => bones.push({ s, y, got: 0 });
+  const addBone = (s, y, x = 0) => bones.push({ s, y, x, got: 0 });
   // the shape of a jump centred here, at the speed he'll be doing by then
-  function boneArc(s) {
-    const v = lerp(SPEED_0, SPEED_TOP, Math.min(1, s / SPEED_OVER)), len = v * JUMP_MS / 1000;
-    for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) addBone(s + (u - 0.5) * len, JUMP_LIFT * Math.sin(Math.PI * u) + 8);
+  function boneArc(s, x = 0) {
+    const len = speedAt(s) * JUMP_MS / 1000;
+    for (const u of [0.2, 0.35, 0.5, 0.65, 0.8]) addBone(s + (u - 0.5) * len, JUMP_LIFT * Math.sin(Math.PI * u) + 8, x);
   }
 
   function addCorner(dir) {
@@ -184,23 +183,203 @@ window.Runner = (function () {
     }
   }
 
-  let sinceBreather = 0;
+  /* ============================================================
+     THE TRACK: what comes next, and when
+     ------------------------------------------------------------
+     The trail is composed a straight at a time. Each straight is a PATTERN
+     (a mixed bag, a slalom, hurdles, a rope bridge, a stretch with nothing
+     but bones) made of ROWS, and rows are spaced in SECONDS. The straight is
+     then made exactly long enough to hold them, plus time to see the first
+     one after a corner and time to set up for the next corner.
+
+     It used to be the other way round: straights shrank as it got harder,
+     and obstacles were fitted into what was left. Past 2,200 m nothing did
+     fit, so the hard part of the game was an empty zigzag.
+
+     Every row leaves at least one way through, a lane or a move, and the
+     times below leave enough to get to it. _sim() plays it to make sure.
+     ============================================================ */
+  const AFTER_CORNER = 0.78, BEFORE_CORNER = 0.64;
+  const level = (t) => 1 + t / 14;                       // climbs for as long as you last
+  // harder, easier, harder still: a steady ramp reads as no ramp at all
+  const wave = (t) => Math.sin(t / 19 * TAU) * 1.3;
+  const rowGap = (L) => Math.max(0.60, 1.24 - 0.052 * L);
+
+  /* Places. Each has its own trees, ground and habits, a dozen or so seconds
+     long, never the same one twice running, and in a new order every time. */
+  const ZONES = {
+    woods: { say: "into the woods", trees: ["fir", "fir", "spruce", "spruce", "fir", "aspen", "aspen", "bush", "rock"], wood: 1 },
+    creek: { say: "down by the creek", trees: ["bush", "rock", "aspen", "rock", "bush", "aspen"], wood: 0.8 },
+    ridge: { say: "out along the ridge", trees: ["rock"], wood: 0.1 },
+    pass:  { say: "up in the snow", trees: ["fir", "spruce", "spruce", "rock"], wood: 0.7 },
+  };
+  let onlyZone = "";                   // a test can hold it in one place
+  function zoneAt(s) {
+    if (onlyZone) return onlyZone;
+    for (let i = zones.length - 1; i >= 0; i--) if (s >= zones[i].s) return zones[i].kind;
+    return "woods";
+  }
+
+  const one = () => { const m = [0, 0, 0]; m[(Math.random() * 3) | 0] = 1; return m; };
+  const two = (free = (Math.random() * 3) | 0) => { const m = [1, 1, 1]; m[free] = 0; return m; };
+  const flip = (m) => m.map((v) => v ? 0 : 1);
+  /* The rows. `from` is the second of the run it can first turn up, `need` the
+     move it asks for (so two jumps are never too close to land between), and
+     the weights say where it belongs. */
+  const blocker = (z) => z === "pass" && Math.random() < 0.6 ? "snowman" : "rock";
+  const ROWS = [
+    { k: "rock",   from: 6,  need: "lane", w: { woods: 3, creek: 4, ridge: 3, pass: 4 }, make: (z) => [[blocker(z), one()]] },
+    { k: "log",    from: 8,  need: "jump", w: { woods: 4, creek: 2, ridge: 1, pass: 2 }, make: () => [["log", ALL]] },
+    { k: "branch", from: 15, need: "duck", w: { woods: 4, creek: 2, ridge: 0, pass: 3 }, make: () => [["branch", ALL]] },
+    { k: "half",   from: 19, need: "lane", w: { woods: 3, creek: 2, ridge: 1, pass: 2 }, make: () => [["log", two(Math.random() < 0.5 ? 0 : 2)]] },
+    { k: "puddle", from: 20, need: "lane", w: { woods: 1, creek: 4, ridge: 0, pass: 1 }, make: () => [["puddle", Math.random() < 0.5 ? one() : two()]] },
+    { k: "trunk",  from: 26, need: "lane", w: { woods: 3, creek: 1, ridge: 0, pass: 2 }, make: () => [["trunk", two(Math.random() < 0.5 ? 0 : 2)]] },
+    { k: "stream", from: 26, need: "jump", w: { woods: 1, creek: 5, ridge: 0, pass: 1 }, make: () => [["stream", ALL]] },
+    { k: "pit",    from: 26, need: "lane", w: { woods: 0, creek: 0, ridge: 5, pass: 0 }, make: () => [["pit", Math.random() < 0.45 ? one() : two()]] },
+    { k: "rocks",  from: 34, need: "lane", w: { woods: 2, creek: 3, ridge: 3, pass: 3 }, make: (z) => { const m = two(), b = blocker(z); return [[b, m]]; } },
+    { k: "deer",   from: 38, need: "lane", w: { woods: 3, creek: 2, ridge: 1, pass: 1 }, make: () => [["deer", one()]] },
+    { k: "roller", from: 48, need: "jump", w: { woods: 2, creek: 1, ridge: 3, pass: 2 }, make: () => [["roller", ALL]] },
+    // and the combinations, once you know the parts
+    { k: "log+rock",    from: 58, need: "jump", w: { woods: 3, creek: 2, ridge: 1, pass: 2 }, make: (z) => [["log", ALL], [blocker(z), one()]] },
+    { k: "branch+rock", from: 66, need: "duck", w: { woods: 3, creek: 2, ridge: 0, pass: 3 }, make: (z) => [["branch", ALL], [blocker(z), one()]] },
+    { k: "trunk+cone",  from: 74, need: "jump", w: { woods: 3, creek: 2, ridge: 0, pass: 2 }, make: () => { const m = two(Math.random() < 0.5 ? 0 : 2); return [["trunk", m], ["log", flip(m)]]; } },
+    { k: "pit+log",     from: 80, need: "jump", w: { woods: 0, creek: 0, ridge: 3, pass: 0 }, make: () => { const m = two(); return [["pit", m], ["log", flip(m)]]; } },
+  ];
+  let lastRow = "", lastPattern = "";
+  function pickRow(t, zone) {
+    let pool = ROWS.filter((r) => t >= r.from && r.w[zone] && r.k !== lastRow);
+    if (!pool.length) pool = [ROWS[0]];
+    // the newest things you've met come up more: that's the stretch for learning them
+    const weight = (r) => r.w[zone] * (t - r.from < 14 ? 1.7 : 1);
+    let n = Math.random() * pool.reduce((a, r) => a + weight(r), 0);
+    const r = pool.find((q) => (n -= weight(q)) <= 0) || pool[0];
+    lastRow = r.k;
+    return { need: r.need, items: r.make(zone), k: r.k };
+  }
+
+  /* Each pattern hands back rows with the seconds since the one before. */
+  const PATTERNS = {
+    mix(t, zone, L) {
+      const n = clamp(Math.round(1 + L * 0.42 + rand(-0.7, 0.7)), 1, 7);
+      return Array.from({ length: n }, () => ({ ...pickRow(t, zone), dt: rowGap(L) * rand(0.96, 1.22) }));
+    },
+    slalom(t, zone, L) {
+      const n = clamp(Math.round(2.5 + L * 0.2), 3, 6), out = [];
+      let free = (Math.random() * 3) | 0;
+      for (let i = 0; i < n; i++) {
+        out.push({ need: "lane", items: [[zone === "ridge" ? "pit" : blocker(zone), two(free)]], dt: rowGap(L) * 0.94, trail: free });
+        const step = L > 8 && Math.random() < 0.35 ? 2 : 1, dir = Math.random() < 0.5 ? -1 : 1;
+        const to = free + dir * step;
+        free = to >= 0 && to <= 2 ? to : free === 1 ? 2 : 1;
+      }
+      return out;
+    },
+    hurdles(t, zone, L) {
+      return Array.from({ length: L > 7 ? 4 : 3 }, () => ({ need: "jump", items: [["log", ALL]], dt: rowGap(L) * 0.9 }));
+    },
+    limbo(t, zone, L) {
+      const n = L > 7 ? 4 : 3;
+      return Array.from({ length: n }, (_, i) => i % 2 && L > 5
+        ? { need: "jump", items: [["log", ALL]], dt: rowGap(L) }
+        : { need: "duck", items: [["branch", ALL]], dt: rowGap(L) });
+    },
+    // out over nothing on planks, some of them missing
+    bridge(t, zone, L) {
+      const n = clamp(Math.round(2 + L * 0.3), 3, 6);
+      return Object.assign(Array.from({ length: n }, (_, i) => Math.random() < 0.25
+        ? { need: "jump", items: [["pit", ALL]], dt: rowGap(L) }
+        : { need: "lane", items: [["pit", i % 2 || L < 5 ? one() : two()]], dt: rowGap(L) }), { bridge: true });
+    },
+    // nothing to dodge: a ribbon of bones that wanders across the tracks
+    picnic(t) { return Object.assign([], { ribbon: rand(1.5, 2.3) }); },
+    switchback() { return Object.assign([], { short: true }); },
+  };
+  function pickPattern(t, zone, L) {
+    const w = [["mix", 5], ["picnic", t < 14 ? 6 : wave(t) < -0.7 ? 3 : 0.5]];
+    if (t > 22) w.push(["slalom", 2], ["switchback", 1.1]);
+    if (t > 24 && zone === "woods") w.push(["hurdles", 1.3]);
+    if (t > 34 && zone !== "ridge") w.push(["limbo", 1.2]);
+    if (t > 26 && zone === "ridge") w.push(["bridge", 4]);
+    const pool = w.filter(([k]) => k === "mix" || k !== lastPattern);
+    let n = Math.random() * pool.reduce((a, [, x]) => a + x, 0);
+    lastPattern = (pool.find(([, x]) => (n -= x) <= 0) || pool[0])[0];
+    return lastPattern;
+  }
+
+  const lanesX = (m) => [-LANE, 0, LANE].filter((_, i) => m[i]);
+  function place(row, s, v) {
+    for (const [kind, lanes] of row.items) {
+      const len = kind === "stream" ? v * 0.2 : kind === "pit" ? v * (lanes === ALL ? 0.17 : 0.2) : kind === "puddle" ? 15 : 0;
+      obstacles.push({ s, kind, lanes, len, side: Math.random() < 0.5 ? -1 : 1, seed: Math.random() * 100, passed: false });
+    }
+    // bones mark a good way through: over it, under it, or down the open lane
+    if (Math.random() < 0.55) {
+      const solid = row.items.filter(([k]) => KIND[k].y1 > 40).map(([, m]) => m);
+      const open = [0, 1, 2].filter((i) => !solid.some((m) => m[i]));
+      const lanes = row.need === "lane" ? open.filter((i) => !row.items.some(([, m]) => m[i])) : open;
+      const x = (lanes.length ? lanes[(Math.random() * lanes.length) | 0] : 1) * LANE - LANE;
+      if (row.need === "jump") boneArc(s + (row.items[0][0] === "stream" || row.items[0][0] === "pit" ? v * 0.1 : 0), x);
+      else for (const d of [-16, 0, 16]) addBone(s + d, row.need === "duck" ? 4 : 8, x);
+    }
+  }
+
+  function layStraight() {
+    const s0 = endS, t = timeAt(s0), v = vAtT(t), zone = zoneAt(s0 + v * AFTER_CORNER);
+    const L = Math.max(1, level(t) + wave(t));
+    const rows = PATTERNS[pickPattern(t, zone, L)](t, zone, L);
+    if (rows.short) {                               // straight into the next corner, and maybe the one after
+      for (let i = L > 6 ? 2 : 1; i > 0; i--) { addStraight(v * 0.62); addCorner(Math.random() < 0.5 ? -1 : 1); }
+      addStraight(v * 0.62);
+      return;
+    }
+    let at = AFTER_CORNER, was = null;
+    const spots = rows.map((r) => {
+      let dt = was ? r.dt : 0;
+      if (was) {
+        if (was.need === "jump" && r.need === "jump") dt = Math.max(dt, 0.78);   // room to land and go again
+        if (was.hole) dt += 0.2;                                                 // the far side of it is what counts
+        if (r.items[0][0] === "deer") dt += 0.25;                                // he has to finish crossing
+      }
+      at += dt;
+      was = { need: r.need, hole: r.items.some(([k]) => k === "stream" || k === "pit") };
+      return at;
+    });
+    const secs = rows.ribbon ? AFTER_CORNER + rows.ribbon : at + (was && was.hole ? 0.2 : 0);
+    addStraight(v * (secs + BEFORE_CORNER));
+    rows.forEach((r, i) => place(r, s0 + spots[i] * v, v));
+    if (rows.bridge) bridges.push({ s0: s0 + v * (AFTER_CORNER - 0.35), s1: s0 + v * (secs + 0.3) });
+    if (rows.ribbon) {
+      const phase = Math.random() * TAU, n = Math.round(rows.ribbon * 5);
+      for (let i = 0; i < n; i++) {
+        const x = clamp(Math.round(Math.sin(phase + i * 0.42) * 1.35), -1, 1) * LANE;
+        addBone(s0 + v * (AFTER_CORNER - 0.2) + i * v * 0.2, 8, x);
+      }
+    }
+  }
+  /* He comes back for more: three clear straights with the squirrel on them,
+     dropping cones. Keep to his track and you gain on him (see updateHunt). */
+  function layHunt() {
+    const s0 = endS;
+    for (let i = 0; i < 3; i++) {
+      addStraight(speedAt(endS) * rand(2.9, 3.5));
+      if (i < 2) addCorner(Math.random() < 0.5 ? -1 : 1);
+    }
+    hunts.push({ s0: s0 + 30, s1: endS - speedAt(endS) * 0.5 });
+  }
+
+  let nextHunt = 0;
   function extend() {
     // what's behind him is done with
     if (bones.length > 90) bones = bones.filter((b) => b.s > pS - 60);
-    if (obstacles.length > 40) obstacles = obstacles.filter((o) => o.s > pS - 60);
+    if (obstacles.length > 40) obstacles = obstacles.filter((o) => o.s + o.len > pS - 60);
     while (endS < pS + SEE_AHEAD + 800) {
-      const ph = phaseAt(endS);
-      /* Once it's ramping, drop in an empty stretch now and then. Not as long
-         as the opening run, but long enough to stop bracing and look up. */
-      const earned = endS > 2200 && sinceBreather >= 2;
-      if (earned && Math.random() < 0.34) {
-        addStraight(rand(330, 460), true);
-        sinceBreather = 0;
-      } else {
-        addStraight(rand(ph.straight[0], ph.straight[1]));
-        sinceBreather++;
+      const t = timeAt(endS), last = zones[zones.length - 1];
+      if (t > last.t + last.secs) {
+        const pool = Object.keys(ZONES).filter((k) => k !== last.kind && (k !== "ridge" || t > 24));
+        zones.push({ s: endS, t, secs: rand(13, 18), kind: pool[(Math.random() * pool.length) | 0] });
       }
+      if (t > nextHunt) { layHunt(); nextHunt = timeAt(endS) + rand(34, 50); }
+      else layStraight();
       addCorner(Math.random() < 0.5 ? -1 : 1);
     }
   }
@@ -210,7 +389,9 @@ window.Runner = (function () {
   let pbEl = null, pbMark = 0, pbBeaten = false;
 
   function resetTrack() {
-    track = []; corners = []; obstacles = []; bones = []; ci = 0; sinceBreather = 0;
+    track = []; corners = []; obstacles = []; bones = []; ci = 0;
+    zones = [{ s: 0, t: 0, secs: rand(15, 19), kind: "woods" }]; bridges = []; hunts = []; hunt = null;
+    nextHunt = rand(30, 40); lastRow = lastPattern = "";
     endX = endZ = endTh = endS = 0;
     track.push({ x: 0, z: 0, th: 0, s: 0 });
     addStraight(560);                        // the squirrel chase happens here
@@ -234,7 +415,18 @@ window.Runner = (function () {
     };
   }
 
-  const windowIn = () => Math.max(96, speed * 0.9);
+  /* A corner can be taken from well out once the way to it is clear; with
+     something still to get round first, left and right mean step across. */
+  function turnReady() {
+    const c = corners[ci];
+    if (!c || c.taken) return null;
+    const far = c.s - pS;
+    if (far > speed * 1.15) return null;
+    /* early, the keys are still for stepping across if there's any reason to:
+       something to get round, a puddle in this track, or him to keep up with */
+    if (far > speed * 0.42 && (hunt || obstacles.some((o) => !o.passed && o.s < c.s && (!KIND[o.kind].soft || o.lanes[lane + 1])))) return null;
+    return c;
+  }
 
   /* ---------- projection ---------- */
 
@@ -249,11 +441,16 @@ window.Runner = (function () {
       s: FOCAL / zc,
     };
   }
-  function span(s, wy) {
+  // a point on the trail: this far along, this far across, this high
+  function onTrail(s, x, wy) {
+    const a = trackAt(s);
+    return project(a.x + Math.cos(a.th) * x, a.z - Math.sin(a.th) * x, wy);
+  }
+  function span(s, wy, x0 = -HALF_W, x1 = HALF_W) {
     const a = trackAt(s);
     const rx = Math.cos(a.th), rz = -Math.sin(a.th);
-    return [project(a.x - rx * HALF_W, a.z - rz * HALF_W, wy),
-            project(a.x + rx * HALF_W, a.z + rz * HALF_W, wy)];
+    return [project(a.x + rx * x0, a.z + rz * x0, wy),
+            project(a.x + rx * x1, a.z + rz * x1, wy)];
   }
 
   /* ---------- stage ---------- */
@@ -462,7 +659,27 @@ window.Runner = (function () {
       + `<path class="rk-tw-wash" d="${allBough}"/><path class="rk-tw-line" d="${allLine}"/>`;
     return { hi: out, lo };
   }
-  const TREE_KINDS = ["fir", "fir", "spruce", "spruce", "fir", "aspen", "aspen", "bush", "rock"];
+
+  /* The things that stand in one track, face on, in Felix's own units (he's
+     about 30 wide). Solid outlines and the heaviest line in the picture:
+     whatever you must not run into has to win against the wood behind it. */
+  const STAND = {
+    rock: `<path class="st-fill" d="M-30,1 L-32,-19 L-20,-43 L2,-52 L22,-42 L33,-18 L30,1 Z"/>
+      <path class="st-shade" d="M2,-52 L22,-42 L33,-18 L30,1 L9,1 L13,-20 Z"/><path class="st-line" d="M-30,1 L-32,-19 L-20,-43 L2,-52 L22,-42 L33,-18 L30,1 Z"/>
+      <path class="st-thin" d="M2,-52 L13,-20 L9,1 M-20,-43 L-12,-22 L13,-20 M-32,-19 L-12,-22"/><path class="st-red" d="M-36,3 L36,3"/>`,
+    snowman: `<path class="st-thin" d="M-15,-44 L-36,-58 M-30,-54 L-34,-48 M15,-44 L36,-56 M31,-53 L37,-49"/>
+      <circle class="st-body" cx="0" cy="-20" r="22"/><circle class="st-body" cx="0" cy="-49" r="15.5"/><circle class="st-body" cx="0" cy="-72" r="11.5"/>
+      <path class="st-red" d="M-11,-61 C-4,-57 4,-57 11,-61 M7,-59 L10,-46"/><path class="st-ink" d="M-10,-81 L10,-81 L8,-94 L-8,-94 Z M-14,-82 L14,-82 L14,-79 L-14,-79 Z"/>
+      <circle class="st-ink" cx="-4" cy="-74" r="1.6"/><circle class="st-ink" cx="4" cy="-74" r="1.6"/><path class="st-red" d="M0,-71 L6,-69"/>
+      <circle class="st-ink" cx="0" cy="-52" r="1.5"/><circle class="st-ink" cx="0" cy="-45" r="1.5"/>`,
+    deer: `<path class="st-line" d="M-11,-30 L-12,0 M-5,-28 L-5,0 M5,-28 L5,0 M11,-30 L12,0"/>
+      <path class="st-body" d="M-16,-40 C-17,-56 -9,-64 0,-64 C9,-64 17,-56 16,-40 C12,-26 -12,-26 -16,-40 Z"/>
+      <path class="st-body" d="M-6,-60 L-7,-80 L7,-80 L6,-60 Z"/><path class="st-body" d="M-8,-88 C-9,-96 9,-96 8,-88 L4.5,-74 L-4.5,-74 Z"/>
+      <path class="st-body" d="M-8,-90 C-16,-96 -21,-93 -20,-89 C-17,-86 -12,-86 -8,-87 Z M8,-90 C16,-96 21,-93 20,-89 C17,-86 12,-86 8,-87 Z"/>
+      <path class="st-line" d="M-4,-94 C-8,-104 -17,-106 -17,-120 M-11,-104 L-20,-107 M-15,-111 L-9,-117 M4,-94 C8,-104 17,-106 17,-120 M11,-104 L20,-107 M15,-111 L9,-117"/>
+      <circle class="st-ink" cx="-4.6" cy="-87" r="1.7"/><circle class="st-ink" cx="4.6" cy="-87" r="1.7"/><ellipse class="st-ink" cx="0" cy="-76" rx="3.4" ry="2.4"/>`,
+    cone: `<path class="st-ink" d="M0,-25 C11,-21 14,-9 8,0 L-8,0 C-14,-9 -11,-21 0,-25 Z"/><path class="st-cut" d="M-9,-7 L0,-2 L9,-7 M-10,-13 L0,-8 L10,-13 M-7,-18 L0,-14 L7,-18"/>`,
+  };
 
   /* Is a spot in the woods actually clear of the trail? A tree set off one
      side near a corner can end up standing on the trail after it. */
@@ -487,9 +704,11 @@ window.Runner = (function () {
         <path id="rkEdgeL" class="rk-edge"/>
         <path id="rkEdgeR" class="rk-edge"/>
         <path id="rkMid" class="rk-lane"/>
+        <path id="rkCliff" class="rk-cliff"/><path id="rkPlanks" class="rk-planks"/>
         <path id="rkPebbles" class="rk-pebble"/>
         <path id="rkTuftsFar" class="rk-tuft rk-tuft-far"/>
         <path id="rkTufts" class="rk-tuft"/>
+        <g id="rkFlats"></g>
         <g id="rkTrees"></g>
         <g id="rkObs"></g>
         <g id="rkSigns"></g>
@@ -505,6 +724,7 @@ window.Runner = (function () {
         <g id="rkDogSploot">${DOG_SPLOOT}</g>
         <g id="rkDogFront">${DOG_FRONT}</g>
         <g id="rkObsNear"></g>
+        <path id="rkSnow" class="rk-snow"/>
         <path id="rkShards" class="rk-shards"/>
         <path id="rkRush" class="rk-rush"/>
       </svg>
@@ -523,7 +743,7 @@ window.Runner = (function () {
           <div class="rk-timer"><i id="rkTimerBar"></i></div>
         </div>
       </div>
-      <p class="rk-help">← → corner · ↑ jump · ↓ sploot</p>
+      <p class="rk-help">← → steer and turn · ↑ jump · ↓ sploot</p>
     `;
     document.body.appendChild(root);
 
@@ -531,10 +751,11 @@ window.Runner = (function () {
     Lr = {
       far: $("#rkFar", root), back: $("#rkBack", root), trail: $("#rkTrail", root),
       edgeL: $("#rkEdgeL", root), edgeR: $("#rkEdgeR", root), mid: $("#rkMid", root),
-      trees: $("#rkTrees", root), obs: $("#rkObs", root), obsNear: $("#rkObsNear", root), signs: $("#rkSigns", root),
+      trees: $("#rkTrees", root), obs: $("#rkObs", root), obsNear: $("#rkObsNear", root), flats: $("#rkFlats", root), signs: $("#rkSigns", root),
       dog: $("#rkDog", root), sploot: $("#rkDogSploot", root), front: $("#rkDogFront", root),
       sq: $("#rkSquirrel", root), shout: $("#rkShout", root), tip: $("#rkTip", root),
       bar: $("#rkTimerBar", root), bones: $("#rkBones", root), boneN: $("#rkBoneN", root), meter: $("#rkMeter", root),
+      cliff: $("#rkCliff", root), planks: $("#rkPlanks", root), snow: $("#rkSnow", root),
       flag: $("#rkBest1", root), shards: $("#rkShards", root), rush: $("#rkRush", root),
       shadow: $("#rkShadow", root), dust: $("#rkDust", root),
       tufts: $("#rkTufts", root), tuftsFar: $("#rkTuftsFar", root), pebbles: $("#rkPebbles", root),
@@ -550,7 +771,7 @@ window.Runner = (function () {
       Lr.trees.prepend(g);
       trees.push({ el: g, s: 0, side: 1, off: 0, ok: true });
     }
-    for (let i = 0; i < 16; i++) Lr.bones.appendChild(ns("path", { class: "rk-bone", d: BONE, style: "display:none" }));
+    for (let i = 0; i < 26; i++) Lr.bones.appendChild(ns("path", { class: "rk-bone", d: BONE, style: "display:none" }));
     for (let i = 0; i < MARK_N; i++) marks.push({ s: 0, off: 0, kind: 0 });
     for (let i = 0; i < 4; i++) {
       const g = ns("g", { class: "rk-sign" });
@@ -560,8 +781,8 @@ window.Runner = (function () {
       g.style.display = "none";
       Lr.signs.appendChild(g);
     }
-    // six up the trail, and two for the ones he has just cleared (see draw)
-    for (let i = 0; i < 8; i++) {
+    // a pool up the trail, and a few for the ones he has just cleared (see draw)
+    for (let i = 0; i < 27; i++) {
       const g = ns("g", { class: "rk-obst" });
       g.innerHTML = `
         <g class="ob-log">
@@ -575,9 +796,11 @@ window.Runner = (function () {
           <path class="br-limb"/>
           <path class="br-twigs"/>
           <path class="br-fol-base"/><path class="br-fol"/>
-        </g>`;
+        </g>
+        <g class="ob-flat"><path class="fl-fill"/><path class="fl-line"/><path class="fl-in"/></g>
+        <g class="ob-stand"><g></g><g></g><g></g></g>`;
       g.style.display = "none";
-      (i < 6 ? Lr.obs : Lr.obsNear).appendChild(g);
+      (i < 15 ? Lr.obs : i < 20 ? Lr.obsNear : Lr.flats).appendChild(g);
     }
 
     $("#rkQuit", root).addEventListener("click", () => startRecall());
@@ -585,7 +808,7 @@ window.Runner = (function () {
 
     if (TOUCH.matches) {
       // no keyboard here: the footer teaches swipes, and "esc" would be a lie
-      $(".rk-help", root).textContent = "swipe ← → corner · ↑ jump · ↓ sploot";
+      $(".rk-help", root).textContent = "swipe ← → steer and turn · ↑ jump · ↓ sploot";
       $("#rkQuit", root).textContent = "✕";
     }
   }
@@ -676,7 +899,8 @@ window.Runner = (function () {
   function placeTree(t, s, i) {
     t.s = s;
     const seed = s * 0.37 + i * 7.1;
-    const kind = TREE_KINDS[Math.floor(wob(seed, TREE_KINDS.length))];
+    const place = ZONES[zoneAt(s)], kinds = place.trees;
+    const kind = kinds[Math.floor(wob(seed, kinds.length))];
     const small = kind === "bush" || kind === "rock";
     t.side = wob(seed + 3, 1) < 0.5 ? -1 : 1;
     // most trees crowd the trail's edge; a few stand back to give the wood depth
@@ -685,7 +909,7 @@ window.Runner = (function () {
     const a = trackAt(s), rx = Math.cos(a.th), rz = -Math.sin(a.th);
     t.wx = a.x + rx * t.off * t.side;
     t.wz = a.z + rz * t.off * t.side;
-    t.ok = clearOfTrail(t.wx, t.wz, s);
+    t.ok = wob(seed + 9, 1) < place.wood && clearOfTrail(t.wx, t.wz, s);
     const art = t.ok ? treeArt(kind, seed) : "";
     // firs come in two levels of detail; everything else is simple already
     t.el.innerHTML = typeof art === "string" ? art
@@ -698,7 +922,9 @@ window.Runner = (function () {
   function placeMark(m, s, i) {
     m.s = s;
     const r = wob(s * 0.53 + i * 2.7, 1);
-    if (r < 0.26) { m.kind = 1; m.off = (wob(s * 0.91 + i, 2) - 1) * HALF_W * 0.8; }
+    const z = zoneAt(s);
+    if (r < (z === "creek" ? 0.6 : z === "pass" ? 0.08 : 0.26)) { m.kind = 1; m.off = (wob(s * 0.91 + i, 2) - 1) * HALF_W * 0.8; }
+    else if (z === "ridge" || (z === "pass" && r < 0.7)) { m.kind = 2; }      // bare rock, deep snow: nothing grows
     else { m.kind = 0; m.off = (r < 0.63 ? -1 : 1) * (HALF_W + 1 + wob(s * 0.77 + i, 17)); }
   }
 
@@ -710,6 +936,8 @@ window.Runner = (function () {
     jumpT = duckT = dropT = -1; early = null;
     boneN = meter = 0; zoomT = zoomK = graceT = 0;
     dip = dipV = squash = 0; cardT = -1; lastFlag = 0;
+    lane = laneX = laneV = camLat = slowT = sink = 0; clock = 0; wentIn = null;
+    zoneNow = "woods"; nightNow = startNight; root.classList.toggle("rk-night", nightNow);
     shoutT = 0; shards = []; Lr.shards.setAttribute("d", "");
     root.classList.remove("rk-zoom", "rk-hit");
     showBones();
@@ -747,12 +975,11 @@ window.Runner = (function () {
 
   function turn(dir) {
     if (mode !== "run") return;
-    const c = corners[ci];
-    if (!c || c.taken || pS < c.s - windowIn()) return;
-    if (dir === c.dir) { c.taken = true; buzz(10); }
-    /* with the zoomies on, corners take themselves, so a press meant for the
-       one that just went by lands on the next: never a wrong turn */
-    else if (zoomT <= 0 && graceT <= 0) finish("wrong way");
+    const c = turnReady();
+    if (c && dir === c.dir) { c.taken = true; buzz(10); return; }
+    const to = clamp(lane + dir, -1, 1);
+    if (to === lane) { laneV += dir * 60; return; }       // already at the edge: a shrug, not a fall
+    lane = to; buzz(6);
   }
   function jump() {
     if (mode !== "run") return;
@@ -855,19 +1082,17 @@ window.Runner = (function () {
   }
   function collect(low, high) {
     for (const b of bones) {
-      if (b.got || b.s > pS || b.s <= prevS) continue;
+      if (b.got || b.s > pS || b.s <= prevS || Math.abs(b.x - laneX) > 8.5) continue;
       if (b.y + BONE_R < low || b.y - BONE_R > high) continue;
       b.got = modeT; boneN++; buzz(5);
-      if (zoomT <= 0 && ++meter >= ZOOM_AT) {
-        meter = 0; zoomT = ZOOM_S;
-        root.classList.add("rk-zoom"); shout("zoomies!", 1.3); buzz([20, 40, 20, 40, 40]);
-      }
-      if (boneN >= 4 && tipT <= 0 && !coming("log") && !coming("branch")) say("bones", "fill the bone meter and he gets the zoomies", 3);
+      if (zoomT <= 0 && ++meter >= ZOOM_AT) startZoom("zoomies!");
+      if (boneN >= 4 && tipT <= 0 && !quiet && !newest()) say("bones", "fill the bone meter and he gets the zoomies", 3);
       showBones();
     }
   }
   let shoutT = 0, puffT = 0;
   function shout(text, secs) {
+    if (quiet) return;
     Lr.shout.textContent = text; Lr.shout.hidden = false; shoutT = secs;
     if (!REDUCED.matches) Lr.shout.animate([{ scale: 0.6, opacity: 0 }, { scale: 1.12, opacity: 1, offset: 0.55 }, { scale: 1, opacity: 1 }], { duration: 260, easing: "ease-out" });
   }
@@ -882,32 +1107,104 @@ window.Runner = (function () {
     Lr.tip.hidden = false;
     tipT = secs;
   }
-  const coming = (kind) => !taught[kind] && obstacles.some(
-    (o) => !o.passed && o.kind === kind && o.s - pS > 40 && o.s - pS < SEE_AHEAD);
+  /* Each thing is explained the first time one is on its way, ahead of
+     whatever tip is still up: waiting its turn, "jump the log" arrived along
+     with the log. */
+  const LESSONS = {
+    rock:    ["← → to step round", "swipe ← → to step round"],
+    snowman: ["← → to step round", "swipe ← → to step round"],
+    log:     ["↑ to jump the log", "swipe up to jump the log"],
+    branch:  ["↓ to sploot under the branch", "swipe down to sploot under"],
+    trunk:   ["too big to jump: go round", "too big to jump: go round"],
+    stream:  ["↑ over the water", "swipe up, over the water"],
+    pit:     ["mind the gap", "mind the gap"],
+    roller:  ["it's rolling! ↑ over it", "it's rolling! swipe up"],
+  };
+  const newest = () => obstacles.find((o) => !o.passed && LESSONS[o.kind] && !taught[o.kind] && o.s - pS > 40 && o.s - pS < SEE_AHEAD);
   function teach() {
-    if (taught.log && taught.branch) return;   // all taught: stop scanning the obstacles
-    const sw = TOUCH.matches;   // thumbs get swipe words, not key glyphs
-    /* the thing coming at you outranks whatever tip is still up: waiting its
-       turn, "jump the log" arrived along with the log */
-    if (coming("log")) { say("log", sw ? "swipe up to jump the log" : "↑ to jump the log", 3.2); return; }
-    if (coming("branch")) { say("branch", sw ? "swipe down to sploot under the branch" : "↓ to sploot under the branch", 3.4); return; }
+    if (quiet) return;
+    const sw = TOUCH.matches ? 1 : 0;   // thumbs get swipe words, not key glyphs
+    const o = newest();
+    if (o) {
+      if (o.kind === "rock") taught.snowman = true;
+      if (o.kind === "snowman") taught.rock = true;
+      say(o.kind, LESSONS[o.kind][sw], 2.6);
+      return;
+    }
     if (tipT > 0) return;
     // the whole scheme up front, then each one again when it first matters
     if (!taught.all) {
-      say("all", sw ? "swipe ← → corners\n↑ jump · ↓ sploot"
-                    : "← → corners · ↑ jump · ↓ sploot", 4);
-      return;
+      say("all", sw ? "swipe ← → to steer and turn\n↑ jump · ↓ sploot" : "← → steer and turn · ↑ jump · ↓ sploot", 4);
+    } else if (!taught.corner && turnReady()) {
+      say("corner", sw ? "swipe the way the arrow points" : "← → the way the arrow points", 2.6);
     }
-    if (!taught.corner) {
-      say("corner", sw ? "swipe ← or → to take the corners"
-                       : "← → to take the corners", 3.2);
+  }
+
+  /* ---------- the squirrel, again ---------- */
+
+  function updateHunt(dt) {
+    if (!hunt && hunts.length && pS >= hunts[0].s0) {
+      hunt = { ...hunts.shift(), lead: 215, lane: Math.random() < 0.5 ? -1 : 1, x: 0, hop: 1.2, drop: 0.9, t: 0 };
+      hunt.x = hunt.lane * 60;                    // out of the trees
+      shout("it's him!", 1.4); buzz([10, 30, 10]);
     }
+    const h = hunt;
+    if (!h) return;
+    h.t += dt;
+    h.x += (h.lane * LANE - h.x) * Math.min(1, dt * 7);
+    // on his track you gain on him; off it he pulls away
+    const on = Math.abs(h.x - laneX) < 8 && slowT <= 0;
+    h.lead = Math.min(260, h.lead + (on ? -31 : 9) * dt - 60 * zoomK * dt);
+    if ((h.hop -= dt) <= 0) {
+      h.hop = rand(1.0, 1.7);
+      h.lane = h.lane ? 0 : Math.random() < 0.5 ? -1 : 1;
+    }
+    const s = pS + h.lead;
+    if ((h.drop -= dt) <= 0) {
+      h.drop = rand(0.95, 1.4);
+      // only with time to see it, and never on a corner
+      if (h.lead > speed * 0.62 && !corners.some((c) => s > c.s - speed * 0.6 && s < c.s + speed * 0.6)) {
+        const lanes = [0, 0, 0]; lanes[Math.round(h.x / LANE) + 1 | 0] = 1;
+        obstacles.push({ s, kind: "cone", lanes, len: 0, side: 1, seed: h.t, passed: false });
+        obstacles.sort((a, b) => a.s - b.s);
+      }
+    }
+    if (h.lead < 17 && on) {
+      hunt = null; boneN += 10; startZoom("gotcha!"); showBones();
+    } else if (pS > h.s1) { hunt = null; shout("next time…", 1.2); }
+  }
+  function startZoom(word) {
+    meter = 0; zoomT = ZOOM_S;
+    root.classList.add("rk-zoom"); shout(word, 1.3); buzz([20, 40, 20, 40, 40]);
+  }
+
+  // a puddle, a pine cone: it costs you, it doesn't end you
+  function stumble(o) {
+    slowT = 0.75; dipV -= 44; squash = -0.8; buzz([18, 30, 18]);
+    const lost = Math.min(boneN, 3);
+    boneN -= lost; meter = Math.max(0, meter - 3); showBones();
+    if (shoutT <= 0) shout(KIND[o.kind].soft, 0.7);
+    throwShards(o.kind === "puddle" ? 12 : 6, 380, o.kind === "puddle");
+  }
+
+  // is he in it? lane, height, and (for holes) how far along
+  function hits(o, x, low, high) {
+    const k = KIND[o.kind];
+    if (high <= k.y0 || low >= k.y1) return false;
+    return o.lanes.some((on, i) => on && Math.abs(x - (i - 1) * LANE) < 8.2);
   }
 
   function tick(now) {
     const dt = Math.min((now - lastT) / 1000, 0.05);
     lastT = now;
-    modeT += dt;
+    if (!step(dt)) return;
+    draw(dt);
+    drawShards(dt); drawRush();
+    raf = requestAnimationFrame(tick);
+  }
+
+  function step(dt) {
+    modeT += dt; clock += dt;
     if (tipT > 0) { tipT -= dt; if (tipT <= 0) Lr.tip.hidden = true; }
 
     if (mode === "intro") {
@@ -924,16 +1221,24 @@ window.Runner = (function () {
       if (zoomT > 0) {
         zoomT -= dt; showBones();
         if ((puffT -= dt) <= 0) { puffT = 0.2; if (jumpT < 0) poof(); }
-        if (zoomT <= 0) { root.classList.remove("rk-zoom"); graceT = 0.7; }
+        if (zoomT <= 0) { root.classList.remove("rk-zoom"); graceT = 1.1; }
       } else if (graceT > 0) graceT -= dt;
       const wild = zoomT > 0 || graceT > 0;       // nothing stops him, and a beat after to find your feet
       zoomK += ((zoomT > 0 ? 1 : 0) - zoomK) * Math.min(1, dt * 5);
-      speed = lerp(SPEED_0, SPEED_TOP, Math.min(1, pS / SPEED_OVER)) * (1 + ZOOM_SPEED * zoomK);
+      if (slowT > 0) slowT -= dt;
+      const want = speedAt(pS) * (1 + ZOOM_SPEED * zoomK) * (slowT > 0 ? 0.72 : 1);
+      speed += (want - speed) * Math.min(1, dt * 9);
       prevS = pS; pS += speed * dt;
       extend();
       airborne(dt);
 
       teach();
+      updateHunt(dt);
+      const zn = zoneAt(pS);
+      if (zn !== zoneNow) { zoneNow = zn; if (shoutT <= 0 && !hunt) shout(ZONES[zn].say, 1.5); }
+      // day into night and back, a long minute at a time
+      const dark = startNight !== (Math.floor(timeAt(pS) / 62) % 2 === 1);
+      if (dark !== nightNow) { nightNow = dark; root.classList.toggle("rk-night", dark); }
 
       const c = corners[ci];
       if (c && wild && !c.taken && pS > c.s - 10) c.taken = true;
@@ -943,15 +1248,18 @@ window.Runner = (function () {
         const low = lift(), high = low + (duckT >= 0 ? DUCK_H : STAND_H);
         collect(low, high);
         for (const o of obstacles) {
-          if (o.passed || o.s <= prevS || o.s > pS) continue;
+          if (o.s > pS) break;
+          if (o.passed) continue;
+          if (o.s + o.len <= prevS) { o.passed = true; continue; }
+          if (!hits(o, laneX, low, high)) { if (!o.len) o.passed = true; continue; }
           o.passed = true;
-          const band = o.kind === "log" ? LOG : BRANCH;
-          if (high > band.y0 && low < band.y1) {
-            if (wild) { o.burst = true; throwShards(12, 620); buzz(22); dipV -= 26; continue; }
-            o.hit = true;
-            finish(o.kind === "log" ? "clipped a log" : "caught a branch");
-            break;
-          }
+          if (KIND[o.kind].soft) { if (!wild) stumble(o); continue; }
+          if (wild) { if (!o.len) { o.burst = true; throwShards(12, 620); buzz(22); dipV -= 26; } continue; }
+          o.hit = true;
+          wentIn = o.kind === "pit" || o.kind === "stream" ? o : null;
+          finish(KIND[o.kind].why);
+          if (o.kind === "stream") throwShards(20, 520, true);
+          break;
         }
       }
       const metresNow = Math.floor(pS / 4);
@@ -967,11 +1275,12 @@ window.Runner = (function () {
     } else if (mode === "over") {
       airborne(dt);
       zoomK += (0 - zoomK) * Math.min(1, dt * 5);
+      if (hunt) { hunt.t += dt; hunt.lead += 230 * dt; if (hunt.lead > SEE_AHEAD) hunt = null; }   // and he's away
       if (cardT >= 0) { cardT -= dt; if (cardT < 0) showCard(); }
     } else if (mode === "recall") {
       airborne(dt);
       const t = clamp(modeT / (RECALL_MS / 1000), 0, 1);
-      if (t >= 1) { quit(); return; }
+      if (t >= 1) { quit(); return false; }
     }
 
     if (shoutT > 0 && mode !== "recall") { shoutT -= dt; if (shoutT <= 0) Lr.shout.hidden = true; }
@@ -980,20 +1289,71 @@ window.Runner = (function () {
       dipV += (-dip * 420 - dipV * 26) * dt; dip += dipV * dt;
     }
     if (mode !== "recall") {
+      /* across the tracks on a spring: quick off the mark, no wobble. In the
+         snow there's less to push against. */
+      const k = zoneNow === "pass" ? 210 : 420, damp = zoneNow === "pass" ? 23 : 36;
+      laneV += ((lane * LANE - laneX) * k - laneV * damp) * dt;
+      laneX += laneV * dt;
+      camLat += (laneX * 0.6 - camLat) * Math.min(1, dt * 7);
       const camBack = CAM_BACK + 13 * zoomK;
-      const a = trackAt(pS);
-      px = a.x; pz = a.z; pth = a.th;
+      const a = trackAt(pS), rx = Math.cos(a.th), rz = -Math.sin(a.th);
+      px = a.x + rx * laneX; pz = a.z + rz * laneX; pth = a.th;
       camYaw += wrapAngle(pth - camYaw) * Math.min(1, dt / CAM_SWING);
-      camX = px - Math.sin(camYaw) * camBack;
-      camZ = pz - Math.cos(camYaw) * camBack;
+      camX = a.x + rx * camLat - Math.sin(camYaw) * camBack;
+      camZ = a.z + rz * camLat - Math.cos(camYaw) * camBack;
     }
+    return true;
+  }
 
-    draw();
-    drawShards(dt); drawRush();
-    raf = requestAnimationFrame(tick);
+  /* A careful player: looks at the next few rows, picks the track that leaves
+     the best way on, and presses the same four things you do. */
+  let botT = 0;
+  function botKey() {
+    if (clock < botT) botT = 0;            // a new run
+    if (mode !== "run" || clock - botT < 0.1) return;
+    const press = (f, ...a) => { botT = clock; f(...a); };
+    const rows = [];
+    for (const o of obstacles) {
+      if (o.s + o.len <= pS || o.s - pS > speed * 1.7) continue;
+      const r = rows[rows.length - 1];
+      if (r && Math.abs(r.s - o.s) < 3) r.all.push(o); else rows.push({ s: o.s, len: o.len, all: [o] });
+    }
+    const c = turnReady();
+    if (c && (!rows.length || rows[0].s > c.s || c.s - pS < speed * 0.3)) { press(turn, c.dir); return; }
+    if (!rows.length) return;
+    // what each track asks of you at a row: 0 nothing, 1 a jump, 2 a sploot, 9 no way
+    const ask = (r, l) => {
+      let need = 0;
+      for (const o of r.all) if (o.lanes[l + 1]) {
+        const k = KIND[o.kind], n = k.y0 > 0 ? 2 : k.y1 > 20 ? 9 : 1;
+        need = need && need !== n ? 9 : Math.max(need, n);
+      }
+      return need;
+    };
+    const cost = (i, from, was) => {
+      if (i >= Math.min(rows.length, 4)) return [0, from];
+      let best = [1e9, from];
+      for (const l of [-1, 0, 1]) {
+        const a = ask(rows[i], l);
+        if (a === 9) continue;
+        // two jumps too close to land between: better to have gone round one of them
+        const cramped = i && a === 1 && was === 1 && (rows[i].s - rows[i - 1].s) / speed < 0.74 ? 6 : 0;
+        const v = (a ? 0.8 : 0) + cramped + Math.abs(l - from) * 0.5 + cost(i + 1, l, a)[0];
+        if (v < best[0]) best = [v, l];
+      }
+      return best;
+    };
+    const go = cost(0, lane)[1], r = rows[0], secs = (r.s - pS) / speed;
+    // still over the last one? step across once you're past it
+    // (not a change of heart right on top of something this track can deal with)
+    if (go !== lane && (secs > 0.4 || ask(r, lane) === 9) && !(c && Math.sign(go - lane) === c.dir)) { press(turn, Math.sign(go - lane)); return; }
+    const a = ask(r, lane);
+    if (a === 1 && secs < (r.len ? 0.13 : 0.27) && jumpT < 0) press(jump);
+    else if (a === 2 && secs < 0.16 && duckT < 0) press(duck);
   }
 
   function poof() {
+    if (quiet) return;
     const g = project(px, pz, 0);
     if (!g) return;
     Lr.dust.setAttribute("transform", `translate(${P(g)}) scale(${(g.s * 0.24).toFixed(3)})`);
@@ -1024,18 +1384,58 @@ window.Runner = (function () {
            ` C${p(-1, k)},${p(-k, 1)},${p(0, 1)} Z`;
   }
 
+  // how far across the trail its tracks reach
+  function reach(m) {
+    const a = m.indexOf(1), b = m.lastIndexOf(1);
+    return [a === 0 ? -HALF_W : (a - 1) * LANE - 7, b === 2 ? HALF_W : (b - 1) * LANE + 7];
+  }
+  const GROUP = { log: ".ob-log", roller: ".ob-log", trunk: ".ob-log", branch: ".ob-branch",
+                  stream: ".ob-flat", pit: ".ob-flat", puddle: ".ob-flat" };
   function drawObstacle(el, o) {
-    const band = o.kind === "log" ? LOG : BRANCH;
-    const [bl, br] = span(o.s, band.y0);
-    const [tl, tr] = span(o.s, band.y1);
-    if (!bl || !br || !tl || !tr) { el.style.display = "none"; return false; }
-    el.style.display = "";
-    const isLog = o.kind === "log";
     // looked up once: this was a dozen searches per obstacle per frame
     const part = el._part || (el._part = {});
     const q = (c) => part[c] || (part[c] = el.querySelector(c));
-    q(".ob-log").style.display = isLog ? "" : "none";
-    q(".ob-branch").style.display = isLog ? "none" : "";
+    const group = GROUP[o.kind] || ".ob-stand";
+    if (el._kind !== o.kind) {
+      el._kind = o.kind;
+      for (const g of [".ob-log", ".ob-branch", ".ob-flat", ".ob-stand"]) q(g).style.display = g === group ? "" : "none";
+      el.setAttribute("class", "rk-obst rk-obst-" + o.kind);
+      if (group === ".ob-stand") for (const g of q(".ob-stand").children) g.innerHTML = STAND[o.kind];
+    }
+    /* A roller is coming to meet him: drawn a third further off than it is,
+       closing to exactly where it is as he gets there. So it looks and feels
+       faster, and the timing of everything round it is untouched. */
+    const s = o.kind === "roller" ? o.s + Math.max(0, o.s - pS) * 0.34 : o.s;
+
+    if (group === ".ob-stand") {
+      let seen = false;
+      const gs = q(".ob-stand").children;
+      for (let i = 0; i < 3; i++) {
+        let x = (i - 1) * LANE, y = 0, lean = 0;
+        if (o.lanes[i] && o.kind === "deer") {
+          // bounds out of the trees, lands in its track, and freezes there staring at you
+          const u = clamp((speed * 1.35 - (o.s - pS)) / (speed * 0.7), 0, 1);
+          x = lerp(o.side * 62, x, u); y = u < 1 ? Math.abs(Math.sin(u * Math.PI * 3)) * 9 : 0; lean = u < 1 ? -o.side * 7 : 0;
+        }
+        const p = o.lanes[i] ? onTrail(s, x, y) : null;
+        gs[i].style.display = p ? "" : "none";
+        if (!p) continue;
+        seen = true;
+        gs[i].setAttribute("transform", `translate(${P(p)}) scale(${(p.s * 0.24 * (wob(o.seed + i, 1) < 0.5 && o.kind === "rock" ? -1 : 1)).toFixed(3)},${(p.s * 0.24).toFixed(3)})${lean ? ` rotate(${lean})` : ""}`);
+      }
+      el.style.display = seen ? "" : "none";
+      return seen;
+    }
+
+    if (group === ".ob-flat") return drawFlat(el, o, q);
+
+    const k = KIND[o.kind], band = { y0: k.y0, y1: o.kind === "trunk" ? 23 : k.y1 };
+    const [x0, x1] = o.kind === "branch" ? [-HALF_W, HALF_W] : reach(o.lanes);
+    const [bl, br] = span(s, band.y0, x0, x1);
+    const [tl, tr] = span(s, band.y1, x0, x1);
+    if (!bl || !br || !tl || !tr) { el.style.display = "none"; return false; }
+    el.style.display = "";
+    const isLog = group === ".ob-log";
 
     // the log's axis runs across the trail; "up" is the band's own height
     const A = midP(bl, tl), B = midP(br, tr);       // the two ends
@@ -1056,7 +1456,9 @@ window.Runner = (function () {
       q(".log-ring-r").setAttribute("d", ovalPath(B, ax * capW * 0.5, ay * capW * 0.5, upx * 0.5, upy * 0.5));
       // bark grain running the length
       let g = "";
-      for (const [f0, f1, h] of [[0.16, 0.42, 0.34], [0.52, 0.78, -0.22], [0.3, 0.62, -0.62]]) {
+      for (const [f0, f1, h0] of [[0.16, 0.42, 0.34], [0.52, 0.78, -0.22], [0.3, 0.62, -0.62]]) {
+        // on a rolling one the grain comes over the top and down the front
+        const h = o.kind === "roller" ? 0.9 - ((clock * 2.6 + h0 + 1) % 1.8) : h0;
         const s0 = lerpP(A, B, f0), s1 = lerpP(A, B, f1);
         g += `M${(s0.x + upx * h).toFixed(1)},${(s0.y + upy * h).toFixed(1)}` +
              ` L${(s1.x + upx * h).toFixed(1)},${(s1.y + upy * h).toFixed(1)} `;
@@ -1091,7 +1493,7 @@ window.Runner = (function () {
 
       /* The tree it grows from, standing just off the trail on that side —
          without one the limb floated, a plank in mid-air. */
-      const [gl, gr] = span(o.s, 0), [ul, ur] = span(o.s, BRANCH.y1 + 16);
+      const [gl, gr] = span(o.s, 0), [ul, ur] = span(o.s, KIND.branch.y1 + 16);
       if (gl && gr && ul && ur) {
         const f = side > 0 ? 1.12 : -0.12;
         const foot = lerpP(gl, gr, f), top = lerpP(ul, ur, f);
@@ -1126,6 +1528,81 @@ window.Runner = (function () {
     return true;
   }
 
+  /* Water, holes and puddles: a shape lying on the trail, its edges wandering
+     a little, seen in the same perspective as everything else. */
+  function drawFlat(el, o, q) {
+    let [x0, x1] = reach(o.lanes);
+    if (o.kind === "stream") { x0 = -HALF_W - 85; x1 = HALF_W + 85; }
+    if (o.kind === "puddle") { x0 += 2; x1 -= 2; }
+    const n = o.kind === "stream" ? 14 : 7, near = [], far = [], amp = o.kind === "puddle" ? 0 : 3.2;
+    const s0 = Math.max(o.s, pS - CAM_BACK + NEAR + 6), s1 = o.s + o.len;
+    if (s1 <= s0 + 1) { el.style.display = "none"; return false; }
+    for (let i = 0; i <= n; i++) {
+      const u = i / n, x = lerp(x0, x1, u), bow = o.kind === "puddle" ? Math.sin(u * Math.PI) : 1;
+      const mid = (s0 + s1) / 2, h = (s1 - s0) / 2;
+      const a = onTrail(mid - h * bow + (wob(o.seed + i, 2) - 1) * amp, x, 0), b = onTrail(mid + h * bow + (wob(o.seed + i + 40, 2) - 1) * amp, x, 0);
+      if (a && b) { near.push(a); far.push(b); }
+    }
+    if (near.length < 2) { el.style.display = "none"; return false; }
+    el.style.display = "";
+    const J = (a) => a.map(P).join(" L"), d = `M${J(near)} L${J(far.slice().reverse())} Z`;
+    q(".fl-fill").setAttribute("d", d);
+    q(".fl-line").setAttribute("d", d);
+    let g = "";
+    if (o.kind === "pit") {
+      // the drop: the far lip's face, falling into shade
+      for (let i = 0; i < far.length; i++) {
+        const u = i / (far.length - 1), x = lerp(x0, x1, u), b = onTrail(s1, x, -15 - wob(o.seed + i, 7));
+        if (b) g += `M${P(far[i])} L${P(b)} `;
+      }
+    } else {
+      for (let i = 0; i < (o.kind === "stream" ? 11 : 2); i++) {
+        const u = (wob(o.seed + i * 3, 1) + (o.kind === "stream" ? clock * 0.12 : 0)) % 1, x = lerp(x0 + 4, x1 - 9, u);
+        const at = s0 + (s1 - s0) * (0.22 + wob(o.seed + i * 7, 0.56)), a = onTrail(at, x, 0), b = onTrail(at, x + (o.kind === "stream" ? 9 : 5), 0);
+        if (a && b) g += `M${P(a)} L${P(b)} `;
+      }
+    }
+    q(".fl-in").setAttribute("d", g);
+    return true;
+  }
+
+  /* The ground of each place, beyond the trail itself: the ridge falls away
+     either side, its bridges are planks and rope, the pass has snow coming
+     down across the whole picture. */
+  let snowK = 0;
+  function drawPlace(dt) {
+    let cliff = "", planks = "";
+    for (let d = -40; d < 340; d += 13) {
+      const at = Math.ceil((pS + d) / 13) * 13, br = bridges.find((b) => at > b.s0 && at < b.s1);
+      if (br) {
+        const l = onTrail(at, -HALF_W, 0), r = onTrail(at, HALF_W, 0);
+        if (l && r && !obstacles.some((o) => o.kind === "pit" && at > o.s - 2 && at < o.s + o.len + 2)) planks += `M${P(l)} L${P(r)} `;
+        if (at % 39 === 0) for (const x of [-HALF_W - 1, HALF_W + 1]) {
+          const a = onTrail(at, x, 0), b = onTrail(at, x, 13), c = onTrail(at + 19.5, x, 8.5), e = onTrail(at + 39, x, 13);
+          if (a && b && c && e) planks += `M${P(a)} L${P(b)} Q${P(c)} ${P(e)} `;
+        }
+      }
+      if (br || zoneAt(at) === "ridge") for (const sd of [-1, 1]) {
+        const x = sd * (HALF_W + 1.5), a = onTrail(at, x, 0), b = onTrail(at + 3, x + sd * wob(at + sd, 7), -13 - wob(at * 1.7 + sd, 26));
+        if (a && b) cliff += `M${P(a)} L${P(b)} `;
+      }
+    }
+    Lr.cliff.setAttribute("d", cliff);
+    Lr.planks.setAttribute("d", planks);
+
+    snowK += ((zoneNow === "pass" && mode !== "recall" ? 1 : 0) - snowK) * Math.min(1, dt * 1.6);
+    if (snowK < 0.02 || REDUCED.matches) { if (Lr.snow.style.opacity !== "0") { Lr.snow.style.opacity = "0"; Lr.snow.setAttribute("d", ""); } return; }
+    let sn = "";
+    for (let i = 0; i < 70; i++) {
+      const z = 0.4 + wob(i, 1), x = (wob(i * 3.1, 1) * W * 1.2 + Math.sin(clock * 0.9 + i) * 26 * z - laneX * 3 * z + W) % (W * 1.1) - W * 0.05;
+      const y = (wob(i * 7.7, 1) * H + clock * (70 + 120 * z)) % (H + 20) - 10;
+      // flakes, not streaks: streaks were rain. The nearest few get their arms.
+      sn += i % 6 ? `M${F1(x)},${F1(y)} h0.1` : `M${F1(x - 4)},${F1(y)} h8 M${F1(x - 2)},${F1(y - 3.5)} l4,7 M${F1(x + 2)},${F1(y - 3.5)} l-4,7`;
+    }
+    Lr.snow.setAttribute("d", sn);
+    Lr.snow.style.opacity = (snowK * 0.75).toFixed(2);
+  }
+
   function drawBones() {
     const els = Lr.bones.children;
     let k = 0;
@@ -1139,8 +1616,7 @@ window.Runner = (function () {
         p = project(px, pz, b.y + 16 * t); grow = 1 + t * 0.4; fade = 1 - t;
       } else {
         if (ahead < 0) continue;
-        const a = trackAt(b.s);
-        p = project(a.x, a.z, b.y);
+        p = onTrail(b.s, b.x, b.y);
       }
       if (!p) continue;
       const el = els[k++];
@@ -1167,17 +1643,18 @@ window.Runner = (function () {
   /* Splinters off anything he goes through, and the knock when he hits
      something for real. One path for the lot, thrown in screen space. */
   let shards = [];
-  function throwShards(n, up) {
+  function throwShards(n, up, wet) {
     const g = project(px, pz, 10);
-    if (!g || REDUCED.matches) return;
+    if (!g || quiet || REDUCED.matches) return;
     for (let i = 0; i < n; i++) shards.push({ x: g.x + rand(-50, 50), y: g.y + rand(-14, 14), vx: rand(-420, 420), vy: -rand(0.4, 1) * up,
-      a: rand(0, 6), w: rand(-14, 14), l: rand(7, 20), h: rand(2.5, 6), t: 0 });
+      a: rand(0, 6), w: rand(-14, 14), l: rand(7, 20), h: rand(2.5, 6), t: 0, wet });
   }
   function drawShards(dt) {
     if (!shards.length) { if (shards.on) { shards.on = false; Lr.shards.setAttribute("d", ""); } return; }
     let d = "";
     for (const q of shards) {
       q.t += dt; q.vy += 1500 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.a += q.w * dt;
+      if (q.wet) { const r = q.h * 0.9; d += `M${F1(q.x - r)},${F1(q.y)}a${F1(r)},${F1(r)} 0 1,0 ${F1(2 * r)},0a${F1(r)},${F1(r)} 0 1,0 ${F1(-2 * r)},0`; continue; }
       const c = Math.cos(q.a), n = Math.sin(q.a), X = (u, v) => `${F1(q.x + u * c - v * n)},${F1(q.y + u * n + v * c)}`;
       d += `M${X(-q.l, -q.h)}L${X(q.l, -q.h * 0.6)}L${X(q.l * 0.8, q.h)}L${X(-q.l, q.h)}Z`;
     }
@@ -1199,11 +1676,11 @@ window.Runner = (function () {
     Lr.rush.style.opacity = (zoomK * 0.55).toFixed(2);
   }
 
-  function draw() {
+  function draw(dt = 0) {
     const pts = (arr) => arr.map(P).join(" L");
 
     const left = [], right = [], mid = [];
-    for (let d = -44; d < SEE_AHEAD; d += STEP) {
+    for (let d = -44; d < SEE_AHEAD; d += d < 220 ? STEP : STEP * 2) {
       const [l, r] = span(pS + d, 0);
       if (l && r) { left.push(l); right.push(r); }
       const a = trackAt(pS + d), m = project(a.x, a.z, 0);
@@ -1222,20 +1699,41 @@ window.Runner = (function () {
        moment, drawn over him (it's nearer than he is) and thinning out as
        it goes, so it leaves the frame rather than blinking off. */
     const obEls = Lr.obs.children, nearEls = Lr.obsNear.children;
-    let oi = 0, ni = 0;
+    let ni = 0;
+    const up = [], flat = [];
     for (const o of obstacles) {
-      const ahead = o.s - pS;
-      if (ahead > SEE_AHEAD) break;                 // laid in order: nothing nearer after this
+      const ahead = o.s + o.len - pS;
+      if (o.s - pS > SEE_AHEAD) break;                 // laid in order: nothing nearer after this
+      /* Water and holes lie under everything, and stay until they've gone off
+         the bottom of the picture. In with the rest, a stream was painted over
+         the trees in front of it and blinked out as he landed. */
+      if (o.len) { if (ahead > -(CAM_BACK - NEAR) && flat.length < Lr.flats.children.length) flat.push(o); continue; }
       if (ahead <= -OB_LINGER || o.burst) continue;
-      if (ahead >= 0) {
-        if (oi < obEls.length && drawObstacle(obEls[oi], o)) { obEls[oi].style.opacity = ""; oi++; }
-      } else if (ni < nearEls.length && drawObstacle(nearEls[ni], o)) {
+      if (ahead >= 0) { if (up.length < obEls.length) up.push(o); }
+      else if (ni < nearEls.length && drawObstacle(nearEls[ni], o)) {
         nearEls[ni].style.opacity = o.hit ? "" : (1 + ahead / OB_LINGER).toFixed(2);
         ni++;
       }
     }
+    let fi = 0;
+    for (let k = flat.length - 1; k >= 0; k--) {
+      const el = Lr.flats.children[fi];
+      if (!drawObstacle(el, flat[k])) continue;
+      el.style.opacity = clamp((SEE_AHEAD - (flat[k].s - pS)) / 90, 0, 1).toFixed(2);
+      fi++;
+    }
+    for (; fi < Lr.flats.children.length; fi++) Lr.flats.children[fi].style.display = "none";
+    // farthest first, so the near ones stand in front of the far ones
+    let oi = 0;
+    for (let k = up.length - 1; k >= 0; k--) {
+      const el = obEls[oi];
+      if (!drawObstacle(el, up[k])) continue;
+      el.style.opacity = clamp((SEE_AHEAD - (up[k].s - pS)) / 90, 0, 1).toFixed(2);
+      oi++;
+    }
     for (; oi < obEls.length; oi++) obEls[oi].style.display = "none";
     for (; ni < nearEls.length; ni++) nearEls[ni].style.display = "none";
+    drawPlace(dt);
 
     const sEls = Lr.signs.children;
     let si = 0;
@@ -1251,7 +1749,7 @@ window.Runner = (function () {
       el.setAttribute("transform", `translate(${P(p)}) scale(${(p.s * 0.4).toFixed(3)})`);
       el.children[1].setAttribute("transform", c.dir < 0 ? "scale(-1,1)" : "");
       el.children[2].setAttribute("transform", c.dir < 0 ? "scale(-1,1)" : "");
-      el.classList.toggle("rk-sign-live", pS > c.s - windowIn() && !c.taken);
+      el.classList.toggle("rk-sign-live", k === ci && !!turnReady());
       si++;
     }
     for (; si < sEls.length; si++) sEls[si].style.display = "none";
@@ -1283,7 +1781,7 @@ window.Runner = (function () {
       const m = marks[i];
       if (m.s < pS - 50) placeMark(m, m.s + MARK_N * MARK_GAP, i);
       const ahead = m.s - pS;
-      if (ahead > 320) continue;
+      if (ahead > 320 || m.kind === 2) continue;
       const a = trackAt(m.s);
       const p = project(a.x + Math.cos(a.th) * m.off, a.z - Math.sin(a.th) * m.off, 0);
       if (!p) continue;
@@ -1298,14 +1796,13 @@ window.Runner = (function () {
     Lr.tuftsFar.setAttribute("d", tf);
     Lr.pebbles.setAttribute("d", pb);
 
-    // the squirrel, only during the chase
-    if (mode === "intro" && !squirrel.gone) {
-      const a = trackAt(squirrel.s), rx = Math.cos(a.th), rz = -Math.sin(a.th);
-      const p = project(a.x + rx * squirrel.off, a.z + rz * squirrel.off, 0);
+    // the squirrel: at the start, and whenever he comes back for more
+    if ((mode === "intro" && !squirrel.gone) || (hunt && (mode === "run" || mode === "over"))) {
+      const p = hunt ? onTrail(pS + hunt.lead, hunt.x, Math.abs(Math.sin(hunt.t * 11)) * 3.5) : onTrail(squirrel.s, squirrel.off, 0);
       if (p) {
         Lr.sq.style.display = "";
         Lr.sq.setAttribute("transform", `translate(${P(p)}) scale(${(p.s * 0.3).toFixed(3)})`);
-        Lr.sq.style.opacity = (squirrel.fade == null ? 1 : squirrel.fade).toFixed(2);
+        Lr.sq.style.opacity = (hunt || squirrel.fade == null ? 1 : squirrel.fade).toFixed(2);
       } else Lr.sq.style.display = "none";
     } else Lr.sq.style.display = "none";
 
@@ -1346,16 +1843,26 @@ window.Runner = (function () {
       setCadence(goingOn ? 230 : 150);
     } else {
       const shown = ducking ? Lr.sploot : Lr.dog;
-      const pd = project(px, pz, lift()), gd = project(px, pz, 0);
+      /* Gone in: carried on into the middle of it first, then down. A hole
+         swallows him (smaller and fainter, away from you); a stream leaves him
+         stood in it up to the hocks. */
+      let into = 0, gone = 0;
+      if (wentIn) {
+        into = clamp(modeT / 0.2, 0, 1); gone = wentIn.kind === "pit" ? clamp((modeT - 0.08) / 0.42, 0, 1) : 0;
+        sink = wentIn.kind === "pit" ? gone * 16 : into * 2.6;
+      }
+      shown.style.opacity = gone ? (1 - gone * gone).toFixed(2) : "";
+      const at = wentIn ? onTrail(lerp(pS, wentIn.s + wentIn.len * 0.55, into), laneX, lift() - sink) : null;
+      const pd = at || project(px, pz, lift()), gd = project(px, pz, 0);
       // stretches as he springs, gives as he lands
-      const k = pd ? pd.s * 0.24 : 0, sq = REDUCED.matches ? 0 : squash;
-      if (pd) shown.setAttribute("transform", `translate(${P(pd)}) scale(${(k * (1 - 0.09 * sq)).toFixed(3)},${(k * (1 + 0.12 * sq)).toFixed(3)})`);
+      const k = pd ? pd.s * 0.24 * (1 - gone * 0.6) : 0, sq = REDUCED.matches ? 0 : squash;
+      if (pd) shown.setAttribute("transform", `translate(${P(pd)}) scale(${(k * (1 - 0.09 * sq)).toFixed(3)},${(k * (1 + 0.12 * sq)).toFixed(3)}) rotate(${clamp(laneV * 0.085, -12, 12).toFixed(1)})`);
       else shown.style.display = "none";
       // his shadow stays on the ground, shrinking and fading as he leaves it
       if (gd) {
         const up = lift() / JUMP_LIFT;
         Lr.shadow.setAttribute("transform", `translate(${P(gd)}) scale(${(gd.s * 0.24 * (1 - up * 0.3)).toFixed(3)})`);
-        Lr.shadow.style.opacity = (1 - up * 0.55).toFixed(2);
+        Lr.shadow.style.opacity = wentIn ? "0" : (1 - up * 0.55).toFixed(2);
       }
       setCadence(clamp(330 - (speed - SPEED_0) * 0.55, zoomT > 0 ? 125 : 165, 330));
     }
@@ -1386,7 +1893,7 @@ window.Runner = (function () {
     root.classList.remove("rk-zoom");
     early = null; Lr.shout.hidden = true; shoutT = 0; Lr.tip.hidden = true; tipT = 0;
     dipV -= 95; buzz([50, 40, 20]);
-    if (/log|branch/.test(why)) throwShards(8, 480);
+    if (/log|branch|snowman|tree/.test(why)) throwShards(8, 480);
     // a beat to see what happened before the card covers it
     cardT = REDUCED.matches ? 0.1 : 0.45;
 
@@ -1421,6 +1928,9 @@ window.Runner = (function () {
     clearTimeout(overTimer);
     if (mode === "recall") { quit(); return; }   // esc again skips the walk-back
     overBox.hidden = true;
+    const fell = wentIn && wentIn.kind === "pit";
+    if (fell) obstacles = obstacles.filter((o) => o !== wentIn);
+    wentIn = null; sink = 0; hunt = null; Lr.dog.style.opacity = Lr.sploot.style.opacity = "";
     if (mode === "run") bank();         // walked away from a new best: it still counts
     cardT = -1; early = null; dip = dipV = squash = 0; zoomT = zoomK = graceT = 0;
     tipT = 0; Lr.tip.hidden = true;
@@ -1435,6 +1945,7 @@ window.Runner = (function () {
     recallX0 = here ? here.x : cx;
     recallZ0 = here ? FOCAL / here.s : CAM_BACK;
     setMode("recall");
+    if (fell) modeT = RECALL_TURN * RECALL_MS / 1000;       // already up the trail, and on his way
     if (raf === 0) { lastT = performance.now(); raf = requestAnimationFrame(tick); }
   }
 
@@ -1457,9 +1968,10 @@ window.Runner = (function () {
 
   function start(opts) {
     if (!root) build();
+    onlyZone = "";
     onExit = (opts && opts.onExit) || null;
     // the map at night runs into a trail at night (the palette is in CSS)
-    root.classList.toggle("rk-night", !!(opts && opts.night));
+    startNight = !!(opts && opts.night);
     root.hidden = false;
     document.body.classList.add("running-game");
     measure();
@@ -1490,22 +2002,37 @@ window.Runner = (function () {
 
   return {
     start, best, KEEPSAKE_AT: 250,
-    _dbg: () => ({ mode, modeT, pS, speed, corners, obstacles, ci, phase: phaseAt(pS), windowIn: windowIn(), jumpT, duckT, dropT, bones, boneN, meter, zoomT }),
-    _zoom: () => { meter = ZOOM_AT - 1; bones.push({ s: pS + 6, y: 8, got: 0 }); bones.sort((a, b) => a.s - b.s); },
-    _phaseAt: phaseAt,
-    /* Build a whole track offline and hand back its layout. Used to check the
-       shape of a long run without having to survive one. (It trims what's
-       behind him as it goes, so the first stretch of a long one is gone.) */
-    _genTo(units) {
-      const save = { track, corners, obstacles, bones, endX, endZ, endTh, endS, ci, sinceBreather, pS };
-      resetTrack();
-      while (endS < units) { pS = endS - 600; extend(); }
-      const out = {
-        corners: corners.map((c) => ({ s: Math.round(c.s), dir: c.dir })),
-        obstacles: obstacles.map((o) => ({ s: Math.round(o.s), kind: o.kind })),
-      };
-      ({ track, corners, obstacles, bones, endX, endZ, endTh, endS, ci, sinceBreather, pS } = save);
-      return out;
+    _dbg: () => ({ mode, modeT, pS, t: timeAt(pS), speed, corners, obstacles, ci, turnReady: !!turnReady(), lane, laneX, jumpT, duckT, dropT,
+                   bones, boneN, meter, zoomT, zone: zoneNow, hunt, zones, bridges, slowT }),
+    _zoom: () => { meter = ZOOM_AT - 1; bones.push({ s: pS + 6, y: 8, x: laneX, got: 0 }); bones.sort((a, b) => a.s - b.s); },
+    _botKey: () => botKey(),
+    _quietly(fn) { quiet = true; try { return fn(); } finally { quiet = false; } },
+    /* Skip ahead: lay the track as if he'd run this far already. For looking
+       at a place without having to get there. */
+    _from(t, only) { onlyZone = only || ""; reset(); const to = sAtT(t); while (pS < to) { pS = Math.min(to, endS - 200); extend(); }
+      while (corners[ci] && corners[ci].s < pS + 40) ci++;
+      obstacles = obstacles.filter((o) => o.s > pS + 200); bones = bones.filter((b) => b.s > pS);
+      trees.forEach((q, i) => placeTree(q, pS + 60 + i * TREE_GAP, i)); marks.forEach((m, i) => placeMark(m, pS - 40 + i * MARK_GAP, i));
+      hunts = hunts.filter((h) => h.s0 > pS + 60);
+      prevS = pS; speed = speedAt(pS); squirrel.gone = true; Lr.shout.hidden = true; setMode("run"); return pS; },
+    /* Play a run with no pictures, as fast as the machine goes: how far a
+       player who never misses gets, and what stopped them. If anything ever
+       does, a stretch was laid that can't be got through. */
+    _sim(seconds, from = 0) {
+      const at = root.hidden; quiet = true;
+      try {
+        if (from) this._from(from); else { reset(); setMode("run"); pS = 0; }
+        cancelAnimationFrame(raf); raf = 0;
+        const seen = {}; let n = 0; const s0 = pS, t0 = timeAt(pS);
+        for (let i = 0; i < seconds * 60 && mode === "run"; i++) {
+          botKey(); step(1 / 60);
+          for (const o of obstacles) if (o.passed && !o.counted) { o.counted = 1; n++; seen[o.kind] = (seen[o.kind] || 0) + 1; }
+        }
+        const last = obstacles.filter((o) => o.s > pS - 500 && o.s < pS + 20).map((o) => [o.kind, o.lanes.join(""), Math.round(o.s - pS)]);
+        return { ok: mode === "run", why: mode === "run" ? "" : $("#rkWhy", root).textContent, t: Math.round(timeAt(pS)), metres: Math.floor(pS / 4),
+                 perMin: Math.round(n / Math.max(1, clock) * 60), cornersPerMin: Math.round(ci / Math.max(1, clock) * 60), seen, bones: boneN,
+                 zones: zones.map((z) => z.kind), last, lane, laneX: Math.round(laneX) };
+      } finally { quiet = false; root.hidden = at; mode = "idle"; }
     },
   };
 })();

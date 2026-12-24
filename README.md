@@ -58,7 +58,7 @@ sheet, and the secret way — walking off the top or bottom edge of the paper.
 | Secret | How to find it |
 |---|---|
 | **The hint signs** | Two small signposts in the bottom corners point off the paper: "trail this way" on the left, "slopes this way" (with a dab of snow) on the right. They wobble as you walk past, and clicking one walks you over to that edge, where the map's own "hit the trail" button takes it from there. Once you've earned a game's keepsake, its sign turns into your best score. `SIGNS` / `updateSignpost()` in [game.js](game.js). |
-| **Off the left** | Walk into the **left** edge and hold. A squirrel bolts across the map, Felix goes after it, and it pulls through into a Temple-Run-style run down a winding trail. <kbd>←</kbd> <kbd>→</kbd> take corners, <kbd>↑</kbd> jumps logs, <kbd>↓</kbd> sploots under branches — on a phone, swipe in those directions instead; the swipe registers mid-gesture, Temple-Run style — and each control is taught the first time you need it. One life; your best is kept and a signpost appears on the map showing it (click it to go again). Calling him back picks up from exactly where he's stood — he carries on a few paces, pulls up, turns and trots home to you. Difficulty arrives in stages — see `PHASES` in [runner.js](runner.js) — with empty "breather" straights mixed in once it's ramping. |
+| **Off the left** | Walk into the **left** edge and hold. A squirrel bolts across the map, Felix goes after it, and it pulls through into a Temple-Run-style run down a winding trail. <kbd>←</kbd> <kbd>→</kbd> step between the trail's three tracks and take corners, <kbd>↑</kbd> jumps logs, <kbd>↓</kbd> sploots under branches — on a phone, swipe in those directions instead; the swipe registers mid-gesture, Temple-Run style — and each control is taught the first time you need it. One life; your best is kept and a signpost appears on the map showing it (click it to go again). Calling him back picks up from exactly where he's stood — he carries on a few paces, pulls up, turns and trots home to you. How it's laid out: [What comes next in the runner](#what-comes-next-in-the-runner). |
 | **Off the right** | Walk into the **right** edge and hold. The paper slides aside to reveal a chairlift waiting, the pair get on, ride it up the mountain past the pylons, step off at the top and point downhill — an Alto's-Odyssey-style descent on **one button**. Tap to jump; **hold in the air to backflip**; let go to level out and land. Kickers throw you off without you touching anything, and timing a tap at the lip is what buys the big air. Land level and you keep your speed, land crooked and you wipe out. Felix bounds alongside the whole way — he jumps the crevasses himself and trots across the rope bridges — and when you crash he catches up, checks on you and sits down. Then they ski back onto the map together. Snow is the unfilled paper: the mountain is one ink line with nothing beneath it. Its own keepsake signpost appears on the right of the map at 150 m. |
 | **Off the top or bottom** | The other two edges go somewhere quieter: **The Whole Lot**, every photograph on the site shuffled into one gallery. Which edge does what is `edgeGoesToGallery()` in [game.js](game.js). |
 | **Throw a stick** | Press <kbd>T</kbd> — or double-tap (double-click) Felix. He sprints after it and brings it back. Also noted at the bottom of the Contents sheet. |
@@ -187,16 +187,44 @@ The things good lane runners get right, in Felix's terms. All in
   straight into the sploot; up during a sploot gets him up and over. These used
   to be ignored, which reads as the game's mistake rather than yours.
 - **Bones** hang in the arc of a jump (`boneArc()`), over logs and over empty
-  trail, so there's a reason to jump from the first few metres. Twelve fill the
+  trail, so there's a reason to jump from the first few metres. Fourteen fill the
   meter and he gets **the zoomies**: about four seconds flat out, corners taken
   for him, logs and branches going to splinters, and a beat of grace after.
-- **Obstacles start at about 155 m**, branches at about 375 m (`PHASES`). They
-  used to start at 375 m and 675 m, further than most people got. Generated
-  trails never put two closer than about 0.9 seconds apart at any speed.
 - **Weight.** He stretches as he springs and gives as he lands, and the camera
   dips on a spring. A crash holds for half a second before the card covers it,
   so you see what you hit.
 - **A flag** stands where your best run ended, in the ski game too.
+
+## What comes next in the runner
+
+The trail is composed a straight at a time (THE TRACK in
+[runner.js](runner.js)). Each straight is a **pattern** (a mixed bag, a slalom,
+hurdles, jump-then-duck, a rope bridge, a run of quick corners, or nothing but
+bones) made of **rows** of obstacles, and rows are spaced in *seconds*. The
+straight is then made long enough to hold them.
+
+It used to work the other way round: straights shrank as it got harder and
+obstacles were fitted into what was left. Past 2,200 m nothing fitted, so it
+got *easier*: 5 to 7 obstacles a minute, down from 30, and corners like a
+metronome. It now goes from about 35 a minute to 60 and keeps climbing.
+
+- **Three tracks.** Left and right step across between corners; once the way to
+  a corner is clear (its sign goes red) the same keys take it (`turnReady()`).
+- **`ROWS`** lists every obstacle with the second it can first appear, the move
+  it needs and how much each place likes it. Boulders, logs (whole and
+  half-width), branches, puddles, fallen trees too big to jump, creeks, holes, a
+  deer that bounds out and freezes, logs rolling at you, then combinations.
+  Puddles and pine cones only cost you a few bones.
+- **Places** (`ZONES`): woods, creek, ridge, snowy pass, 13 to 18 seconds each in
+  a new order every run. The snow is slippery. Day turns to night about every minute.
+- **The squirrel** comes back every 40 seconds or so. Stay in his track to gain
+  on him, jumping the cones he drops. Catch him for ten bones and the zoomies.
+- **Waves.** Difficulty rises for as long as you last, but in swells, with
+  easier stretches between.
+
+`Runner._sim(240)` plays four minutes in a blink with a bot that never misses.
+If it ever dies, a stretch was laid that can't be got through; the gauntlet
+runs this two dozen times.
 
 ## Haptics
 
@@ -501,6 +529,34 @@ of it changes the terrain, so the fairness audit never sees it.
 procedural sets (closures, `toLocaleString`) every frame quintupled the frame
 cost. Test hooks: `Ski._forceAvalanche(gap)`, and `_dbg()` reports `stats`,
 goals, the avalanche and the last landing's angle.
+
+## Encounters, zones and rare sights
+
+Terrain alone keeps coming at the same sort of pace, so what keeps a long ski run
+interesting is being interrupted (ENCOUNTERS in [ski.js](ski.js)). Never two at
+once, and closer together the further down you are:
+
+- **Snowballs** roll up from behind; jump as they reach you. Come down on top of
+  one and you bounce. They only set off when the hill where they'll catch you is clear.
+- **A race.** Another skier gains on you steadily and every step of your combo
+  takes it back, the same bargain as the avalanche, with nothing to lose.
+- **Thin ice.** A frozen tarn that gives way after a second of standing on it, so
+  you cross in hops (`emitLake()`).
+- **Tailwind.** Reach a ×5 combo for six seconds in which landings always hold
+  and rocks smash.
+
+**Zones** (`BANDS`) are 350 m each: piste, trees, open slopes, storm, an **ice
+field** (less drag, more speed) and a **village** whose rooftops are the rails.
+Shuffled every run; they used to be the same four in the same order. Past
+4,200 m, where it used to level off, rocks keep getting thicker.
+
+About half of all runs have something to spot: a yeti waving, a balloon, or the
+northern lights after dark.
+
+Two old unfairnesses went at the same time. Tapping jump at the foot of a steep
+ramp could end the run on the spot as "caught an edge"; a landing without a spin
+can't fail now. And rails could be planted past the end of the hill built so
+far, with one end in the sky.
 
 ## The trees you ski past
 

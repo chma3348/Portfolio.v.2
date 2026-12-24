@@ -130,15 +130,9 @@ const PRELUDE = `
 
 /* players good enough to see most of each game, through the same keys a visitor uses */
 const PLAY_RUNNER = `
-  window.__bot=setInterval(()=>{ const d=Runner._dbg(); if(d.mode!=="run") return;
-    const c=d.corners[d.ci]; if(c&&!c.taken&&d.pS>c.s-d.windowIn*0.55){ press(c.dir<0?"ArrowLeft":"ArrowRight"); return; }
-    const o=d.obstacles.find(o=>!o.passed&&o.s>d.pS); if(!o) return;
-    if((o.s-d.pS)/d.speed<0.27&&d.jumpT<0&&d.duckT<0) press(o.kind==="branch"?"ArrowDown":"ArrowUp");
-  },8);`;
+  window.__bot=setInterval(()=>Runner._botKey(),8);`;
 const PLAY_SKI = `
-  window.__bot=setInterval(()=>{ const d=Ski._dbg(); if(d.mode!=="ride"||d.state!=="snow"){ if(window.__h&&d.state!=="air"){lift(" ");window.__h=0;} return; }
-    const n=Ski._probe(); const t=Math.min(n.rock, n.gapBridged?1e9:n.gap); if(t<d.speed*0.13){ press(" "); setTimeout(()=>lift(" "),50); }
-  },8);`;
+  window.__bot=setInterval(()=>Ski._bot(0.012),12);`;
 
 const T = [];
 const test = (name, fn) => T.push([name, fn, false]);
@@ -258,6 +252,21 @@ timed("edges: off the left and right", async () => {
   }
 });
 
+/* a player who never misses, four minutes at a time, no pictures: if they ever
+   die, a stretch of trail was laid that can't be got through */
+for (let k = 0; k < 4; k++)
+  test(`runner: always a way through (${k + 1}/4)`, async () => {
+    const p = await page({}); await p.goto("/"); await p.ev(`startGame("runner");1`); await p.until(`window.Runner&&Runner._dbg().mode==="run"`, 9000);
+    const dead = [], early = [], late = []; let rows = 0;
+    for (let i = 0; i < 6; i++) {
+      const r = await p.ev(`Runner._sim(${i % 2 ? 180 : 240},${i % 2 ? 60 : 0})`); rows += Object.values(r.seen).reduce((a, b) => a + b, 0);
+      if (!r.ok) dead.push([r.why, r.t, r.last]);
+    }
+    for (const [a, out] of [[20, early], [150, late]]) for (let i = 0; i < 3; i++) out.push((await p.ev(`Runner._sim(40,${a})`)).perMin);
+    const avg = (a) => Math.round(a.reduce((x, y) => x + y, 0) / a.length);
+    ok(!dead.length, "it can always be done", dead); note("hazards met / a minute early / late", [rows, avg(early), avg(late)]);
+    ok(avg(late) > avg(early), "it keeps getting busier"); ok(!p.errors.length, "no errors", p.errors); await p.close();
+  });
 // (each in its own browser: a tab that isn't in front has its animation paused)
 const running = async (o = {}) => { const p = await page(o); await p.goto("/"); await p.ev(`startGame("runner");1`); await p.until(`window.Runner&&Runner._dbg().mode==="run"`, 9000); return p; };
 test("runner: any arrow is safe during the zoomies", async () => {
@@ -335,6 +344,31 @@ for (const o of [{ cpu: 4 }, { w: 390, h: 844, phone: true, cpu: 4 }])
     note((o.phone ? "phone" : "desktop") + " early", a); note("  after 9s", b); const d = await p.ev(`const d=Ski._dbg();return {mode:d.mode,m:Math.floor(d.x/20)}`); note("got to", d);
     ok(a.fps >= 50, "holds its frame rate", a.fps); ok(!p.errors.length, "no errors", p.errors); await p.close();
   });
+/* two steady bots: one never flips, so nothing it does should ever count as
+   a bad landing; the other goes for tricks, and should get further for it */
+test("ski: nothing left talking after the run", async () => {
+  const p = await page({}); await p.goto("/"); await p.ev(`startGame("ski");1`); await p.until(`window.Ski&&Ski._dbg().mode==="lift"`, 9000);
+  for (const what of ["snowball", "race"]) {
+    await p.until(`["lift","dropin","ride"].includes(Ski._dbg().mode)`, 9000); await p.ev(`Ski._press();Ski._release();1`); await p.until(`Ski._dbg().mode==="ride"`, 5000);
+    await p.ev(`document.querySelector("#skPlace").hidden=false;Ski._next("${what}");1`); await p.until(`!!Ski._enc().enc`, 9000); await wait(300);
+    await p.key("Escape"); await p.until(`Ski._dbg().mode==="recall"`, 5000); await wait(1500);
+    const left = await p.ev(`[".sk-place",".sk-alert",".sk-av-edge",".sk-goal-toast"].filter(s=>document.querySelector(s+":not([hidden])"))`); ok(!left.length, `${what}: no messages left up`, left);
+    ok(await p.until(`!Ski._enc().enc&&document.querySelector("#skRival").style.display==="none"&&[...document.querySelectorAll(".sk-ball")].every(b=>b.style.display==="none")`, 3500), `${what}: it carried on down the hill`);
+    for (let k = 0; k < 10 && !(await p.ev(`Ski._dbg().mode==="idle"`)); k++) { await p.key("Escape"); await wait(400); }
+    await p.until("!arriving&&!busy()", 9000); if (what === "snowball") await p.ev(`startGame("ski");1`);
+  }
+  ok(!p.errors.length, "no errors", p.errors); await p.close();
+});
+test("ski: fair to a steady player", async () => {
+  const p = await page({}); await p.goto("/"); await p.ev(`startGame("ski");1`); await p.until(`window.Ski&&Ski._dbg().mode==="lift"`, 9000);
+  const runs = async (calm, n) => { const out = []; for (let i = 0; i < n; i++) out.push(await p.ev(`Ski._calm=${calm};Ski._sim(400)`)); return out; };
+  const calm = await runs(true, 40), bold = await runs(false, 60), why = (a) => a.reduce((o, r) => { const k = r.why.split(":")[1] || "still going"; o[k] = (o[k] || 0) + 1; return o; }, {});
+  const w = why(calm); ok(!w["caught an edge"] && !w["landed it wrong"], "a plain hop never counts as a bad landing", w); ok((w["through the ice"] || 0) < 2, "thin ice can be hopped");
+  const sum = (a, f) => a.reduce((x, r) => x + f(r), 0), avg = (a) => Math.round(sum(a, (r) => r.metres) / a.length);
+  note("endings, with tricks", why(bold)); note("average metres, plain / tricks", [avg(calm), avg(bold)]);
+  note("met", { snowballs: sum(bold, (r) => r.met.snowball), races: sum(bold, (r) => r.met.race), won: sum(bold, (r) => r.stats.races), lakes: sum(bold, (r) => r.stats.lakes) });
+  ok(avg(bold) > avg(calm), "tricks pay"); ok(!p.errors.length, "no errors", p.errors); await p.close();
+});
 for (const [name, G] of [["runner", "Runner"], ["ski", "Ski"]])
   test(`${name}: in and out five times`, async () => {
     const p = await page({}); await p.goto("/"); const seen = [];

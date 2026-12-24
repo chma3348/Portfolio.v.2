@@ -127,7 +127,7 @@ window.Ski = (function () {
      world reads as the game hanging rather than as a fall, so every ending
      gets follow-through — and it differs by how you died, because "slides to
      a stop" is nonsense if you just dropped down a hole. */
-  const SETTLE = { slide: 0.85, hole: 0.95, stop: 0.55, buried: 1.0 };
+  const SETTLE = { slide: 0.85, hole: 0.95, stop: 0.55, buried: 1.0, ice: 0.9 };
   const SETTLE_DECEL_MIN = 240, STOP_LEAN = 0.38;
   const VEIL_MS = 520;              // the world whitens, and the map is under it
   /* The ride up. The map's boarding scene carries them off to the RIGHT, so
@@ -257,7 +257,8 @@ window.Ski = (function () {
 
   function freshStats() {
     return { flips: 0, maxFlip: 0, perfects: 0, gaps: 0, grindM: 0, metres: 0, maxCombo: 0,
-             closeCalls: 0, flakes: 0, avalanches: 0, bigAir: 0, bridges: 0 };
+             closeCalls: 0, flakes: 0, avalanches: 0, bigAir: 0, bridges: 0,
+             races: 0, snowballs: 0, lakes: 0 };
   }
 
   /* ---------- goals: three at a time, kept between visits ---------- */
@@ -269,6 +270,8 @@ window.Ski = (function () {
     [["avalanches", 1, "outrun an avalanche"], ["metres", 1000, "ski 1,000 m in one run"], ["flakes", 20, "collect 20 snowflakes in one run"]],
     [["bridges", 1, "grind across a rope bridge"], ["bigAir", 1.4, "stay airborne for 1.4 seconds"], ["perfects", 6, "land 6 perfect landings in one run"]],
     [["maxCombo", 5, "reach a ×5 multiplier"], ["flips", 8, "land 8 flips in one run"], ["metres", 2000, "ski 2,000 m in one run"]],
+    [["races", 1, "win a race"], ["snowballs", 3, "jump 3 snowballs in one run"], ["lakes", 1, "cross the thin ice"]],
+    [["races", 2, "win 2 races in one run"], ["avalanches", 2, "outrun 2 avalanches in one run"], ["metres", 3000, "ski 3,000 m in one run"]],
   ];
   /* Past the authored sets, the same kinds of goal at steadily rising bars. */
   /* Cached: checkGoals() runs every frame, and building the procedural sets
@@ -299,12 +302,16 @@ window.Ski = (function () {
     try {
       const g = JSON.parse(localStorage.getItem("fieldnotes-ski-goals") || "null");
       // a whole, non-negative set number: anything else threw in start() and the run never opened
-      if (g && Number.isInteger(g.set) && g.set >= 0 && g.set < 1e4) { goalSet = g.set; goalDone = [0, 1, 2].map((i) => (g.done && g.done[i]) ? 1 : 0); return; }
+      if (g && Number.isInteger(g.set) && g.set >= 0 && g.set < 1e4) {
+        goalSet = g.set;
+        // two new sets went in at 6 and 7: ticks saved against the old ones there mean nothing
+        if (g.v !== 2 && g.set >= 6) { goalDone = [0, 0, 0]; return; }
+        goalDone = [0, 1, 2].map((i) => (g.done && g.done[i]) ? 1 : 0); return; }
     } catch (_) {}
     goalSet = 0; goalDone = [0, 0, 0];
   }
   function saveGoals() {
-    try { localStorage.setItem("fieldnotes-ski-goals", JSON.stringify({ set: goalSet, done: goalDone })); } catch (_) {}
+    try { localStorage.setItem("fieldnotes-ski-goals", JSON.stringify({ v: 2, set: goalSet, done: goalDone })); } catch (_) {}
   }
   function goalProgress(g) {
     const v = stats[g[0]];
@@ -508,9 +515,12 @@ window.Ski = (function () {
       if (goat.x > camX + VW * zoom + 200 || goat.t > 7) goat = null;
     }
 
+    encounterStep(dt);
+    if (mode !== "ride") return;
+
     // the avalanche
     avLastX = x;
-    if (!av && x > nextAvX && state !== "rail") {
+    if (!av && !enc && x > nextAvX && state !== "rail" && !lakes.some((l) => l.x1 > x && l.x0 < x + 6000)) {
       av = { phase: "enter", t: 0, gap: AV_GAP_IN, front: x - AV_GAP_IN };
       L.alert.textContent = "avalanche!";
       L.alert.hidden = false;
@@ -568,6 +578,12 @@ window.Ski = (function () {
     floaters = floaters.filter((f) => f.t < f.life);
     for (const p of puffs) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 420 * dt; }
     puffs = puffs.filter((p) => p.t < p.life);
+    if (enc && mode !== "ride") {
+      if (enc.kind === "race") enc.lead += 540 * dt; else for (const b of enc.balls) b.g -= (b.v + 270) * dt;
+      const at = enc.kind === "race" ? enc.lead : -enc.balls[enc.balls.length - 1].g;
+      if (at > VW * zoom + 100) enc = null;
+    }
+    rivalStep(dt);
     dipV += (-150 * dip - 15 * dipV) * dt;
     dip += dipV * dt;
     if (goalCardT > 0) { goalCardT -= dt; if (goalCardT <= 0) L.goalCard.classList.remove("sk-show"); }
@@ -579,6 +595,254 @@ window.Ski = (function () {
       else { av.t += dt; if (av.t > 1.6) av = null; }
     }
   }
+
+  /* ============================================================
+     ENCOUNTERS: the hill does something to you
+     ------------------------------------------------------------
+     The terrain keeps coming at the same kind of pace however far you get,
+     so what keeps a long run interesting is being interrupted. Every few
+     hundred metres, and more often the further down you are, one of these
+     (or the avalanche, on its own clock) turns up. Never two at once.
+
+       snowball   comes rolling up from BEHIND; jump as it reaches you
+       race       another skier: flips are what beat them to the flag
+     and laid into the hill itself, the frozen tarn (emitLake).
+     ============================================================ */
+
+  let enc = null, due = null, nextEnc = 0, lastEnc = "", flowT = 0, flowCool = 0, trail = [], placeT = 0, bandWas = 0, cameo = null;
+  const BALL_R = 21;
+
+  // is the hill clear between here and there: no hole, rail or rock to be dealing with as well
+  function clearRun(a, b) {
+    for (let px = a; px < b; px += 22) if (overGap(px)) return false;
+    return !rocks.some((r) => !r.hit && r.x > a - 60 && r.x < b + 60) && !megas.some((m) => m.x > a - 200 && m.x < b) && !lakes.some((l) => l.x1 > a && l.x0 < b);
+  }
+  function smash(px) {
+    puff(16, 210, 260); floatText(x, y - 66, "smash!", true); buzz(24);
+    score += 60 * Math.max(1, combo); void px;
+  }
+
+  function encounterStep(dt) {
+    // the seconds you were on thin ice
+    const lake = lakeAt(x);
+    if (lake && state === "snow") {
+      iceT += dt;
+      if (iceT > ICE_HOLD) { if (flowT > 0) iceT = ICE_HOLD * 0.5; else { crash("through the ice"); return; } }
+    } else iceT = Math.max(0, iceT - dt * 2.4);
+    for (const l of lakes) if (!l.done && x > l.x1) {
+      l.done = true; stats.lakes++;
+      combo = Math.min(COMBO_MAX, combo + 1); comboT = COMBO_HOLD;
+      score += 200 * combo; banked += 200 * combo; say("made it across", combo);
+    }
+    if (lakes.length > 4) lakes = lakes.filter((l) => l.x1 > camX - 400);
+
+    // tailwind: five in a row earns six seconds of nothing being able to stop you
+    if (flowCool > 0) flowCool -= dt;
+    if (flowT > 0) {
+      flowT -= dt;
+      if (flowT <= 0) root.classList.remove("sk-flow");
+    } else if (combo >= 5 && flowCool <= 0) {
+      flowT = 6; flowCool = 32; root.classList.add("sk-flow");
+      floatText(x, y - 84, "tailwind!", true); buzz([14, 30, 14, 30, 30]); puff(20, 220, 260);
+    }
+
+    if (!enc) {
+      if (x < nextEnc || av || state !== "snow" || x > nextAvX - 2600 && x < nextAvX) return;
+      // settled on once, then it waits for its moment
+      if (!due) due = { kind: lastEnc && Math.random() < 0.8 ? (lastEnc === "race" ? "snowball" : "race") : Math.random() < 0.6 ? "snowball" : "race",
+                        n: x > 60000 ? 3 : x > 26000 && Math.random() < 0.6 ? 2 : 1, from: x };
+      const kind = due.kind;
+      if (kind === "snowball" && x - due.from > 6000) due.n = 1;
+      if (kind === "snowball") {
+        /* each has to reach you on open snow: nothing else to jump just before
+           or just after, or the two would ask for different things */
+        const n = due.n;
+        for (let i = 0; i < n; i++) { const t = 2.3 + i * 1.16; if (!clearRun(x + speed * (t - 0.45), x + speed * (t + 0.55))) return; }
+        enc = { kind, t: 0, balls: Array.from({ length: n }, (_, i) => ({ g: 660 + i * 330, v: 285, spin: 0, over: false })) };
+        L.alert.textContent = taught.ball ? "snowball!" : "snowball behind you: jump it!"; L.alert.hidden = false; taught.ball = true;
+      } else {
+        let fx = x + 5600;
+        ensure(fx + 400);
+        for (let k = 0; k < 60 && (overGap(fx) || overGap(fx + 40)); k++) fx += 20;
+        enc = { kind, t: 0, lead: -260, flag: fx, y: groundAt(x - 260), vy: 0, air: false, ended: 0 };
+        L.alert.textContent = "race you!"; L.alert.hidden = false;
+      }
+      due = null; lastEnc = kind; buzz([10, 40, 10]);
+      return;
+    }
+
+    enc.t += dt;
+    if (enc.t > 1.8 && !av) L.alert.hidden = true;
+    if (enc.kind === "snowball") {
+      for (const b of enc.balls) {
+        b.g -= b.v * dt; b.spin += dt * 14;
+        if (!b.over && b.g < 24 && b.g > -26 && mode === "ride") {
+          const top = groundAt(x - b.g) - BALL_R * 2 + 9;
+          if (y > top && state === "air" && vy > 0) {
+            // came down on top of it: that's a trampoline, not a crash
+            vy = -430; airT = 0.2; b.over = true; stats.snowballs++;
+            combo = Math.min(COMBO_MAX, combo + 1); comboT = COMBO_HOLD;
+            score += 150 * combo; banked += 150 * combo; say("snowball bounce", combo); puff(12, 190, 200); buzz([20, 30, 12]);
+          } else if (y > top && state === "snow") {
+            if (flowT > 0) { b.over = true; b.g = -9e3; smash(x); } else { crash("flattened by a snowball"); return; }
+          }
+        }
+        if (!b.over && b.g <= -26) {
+          b.over = true; stats.snowballs++;
+          const pts = 80 * Math.max(1, combo); score += pts; banked += pts;
+          if (combo > 0) comboT = COMBO_HOLD;
+          floatText(x, y - 66, "over it!", true); buzz([8, 26, 8]);
+        }
+      }
+      if (enc.balls.every((b) => b.over && b.g < -900)) endEncounter();
+      return;
+    }
+    // the race: they gain on you steadily, and every step of your combo takes it back
+    if (enc.ended) {
+      enc.ended += dt; enc.lead += (enc.lead > -60 ? 330 : -260) * dt;      // off ahead, or dropped behind
+      const rx = x + enc.lead;
+      if (rx > camX + VW * zoom + 90 || rx < camX - 90) endEncounter();
+      return;
+    }
+    enc.lead += (enc.t < 1.6 ? 200 : 25 - 33 * Math.min(combo, 3) + Math.sin(enc.t * 1.3) * 16) * dt;
+    enc.lead = clamp(enc.lead, -420, 330);
+    if (enc.t > 1.6 && enc.lead < -260) enc.lead += 40 * dt;             // never quite out of it
+    if (x >= enc.flag || x + enc.lead >= enc.flag) {
+      const won = x >= enc.flag;
+      enc.ended = 0.01;
+      if (won) {
+        stats.races++;
+        combo = Math.min(COMBO_MAX, combo + 1); comboT = COMBO_HOLD;
+        score += 400 * combo; banked += 400 * combo; say("you win!", combo); puff(18, 230, 240); buzz([16, 40, 16, 40, 30]);
+      } else floatText(x, y - 74, "beaten to it", true);
+    }
+  }
+  function endEncounter() {
+    enc = null; L.alert.hidden = true;
+    nextEnc = x + lerp(5400, 2300, clamp(x / 80000, 0, 1)) * rand(0.8, 1.35);
+  }
+  // the other skier rides the same hill you do, and jumps the same holes
+  function rivalStep(dt) {
+    if (!enc || enc.kind !== "race") return;
+    const rx = x + enc.lead, hole = overGap(rx + 46) || overGap(rx);
+    if (!enc.air && hole) { enc.air = true; enc.vy = -430; }
+    if (enc.air) {
+      enc.vy += G * dt; enc.y += enc.vy * dt;
+      if (overGap(rx)) { const m = voidAt(rx); if (m) enc.y = Math.min(enc.y, m.farY - 6); }
+      else if (enc.y >= groundAt(rx)) { enc.air = false; enc.y = groundAt(rx); }
+    } else enc.y = groundAt(rx);
+  }
+
+  // everything that was talking to you about the ride, once there's no ride
+  function hush() {
+    L.place.hidden = true; placeT = 0;
+    L.alert.hidden = true; L.avEdge.hidden = true; L.goalToast.hidden = true; goalToastT = 0;
+  }
+  function encountersReset() {
+    hush();
+    enc = due = null; nextEnc = rand(6800, 8800); lastEnc = ""; flowT = flowCool = 0; trail = []; iceT = 0; iceHole = 0; onIce = false;
+    placeT = 0; bandWas = 0;
+    root.classList.remove("sk-flow");
+    /* Something most runs don't have. Seen once, off to the side, and gone:
+       the reason to look up on the tenth go. */
+    cameo = Math.random() < 0.6 ? { kind: ["yeti", "balloon", "aurora"][(Math.random() * 3) | 0], x: rand(4500, 17000) } : null;
+    if (cameo) L.cameo.innerHTML = cameo.kind === "yeti" ? YETI : cameo.kind === "balloon" ? BALLOON : "";
+    L.cameo.setAttribute("class", cameo ? "sk-cameo sk-cameo-" + cameo.kind : "sk-cameo"); L.cameo.style.display = "none";
+  }
+
+  function encountersDraw(dt) {
+    const x0 = camX - 80, x1 = camX + VW * zoom + 80;
+    // thin ice, and what your weight is doing to it
+    let ice = "", glint = "", crack = "";
+    for (const l of lakes) {
+      if (l.x1 < x0 || l.x0 > x1) continue;
+      const a = Math.max(l.x0, x0), b = Math.min(l.x1, x1);
+      ice += `M${P(SX(a), SY(groundAt(a)))}L${P(SX(b), SY(groundAt(b)))}L${P(SX(b), SY(groundAt(b) + 20))}L${P(SX(a), SY(groundAt(a) + 20))}Z`;
+      for (let px = Math.ceil(a / 90) * 90; px < b - 40; px += 90) {
+        const k = wob(px * 0.13 + l.seed), gy = groundAt(px);
+        glint += `M${P(SX(px), SY(gy + 7 + k * 8))}l${F(26 + k * 34)},1.5`;
+      }
+    }
+    // the ice field: the same shine, on the slope itself
+    if (onIce) for (let px = Math.ceil(x0 / 120) * 120; px < x1; px += 120) {
+      if (overGap(px) || overGap(px + 60) || bandAt(px).kind !== "ice") continue;
+      const k = wob(px * 0.17), q = px + 22 + k * 24;
+      glint += `M${P(SX(px), SY(groundAt(px) + 9 + k * 7))}L${P(SX(q), SY(groundAt(q) + 9 + k * 7))}`;
+    }
+    const strain = iceHole ? 1.4 : iceT / ICE_HOLD, at = iceHole || x;
+    if (strain > 0.12 && (iceHole || lakeAt(x))) {
+      const gy = groundAt(at), n = 3 + Math.round(strain * 5);
+      for (let i = 0; i < n; i++) {
+        const dir = i % 2 ? 1 : -1, len = (24 + 80 * strain) * (0.5 + wob(i * 3.7 + Math.round(at / 900)));
+        let cx0 = at, cy0 = gy + 1; crack += `M${P(SX(cx0), SY(cy0))}`;
+        for (let j = 1; j <= 3; j++) { cx0 += dir * len / 3; cy0 = groundAt(cx0) + 1 + wob(i * 5 + j * 2.1) * 15; crack += `L${P(SX(cx0), SY(cy0))}`; }
+      }
+    }
+    L.ice.setAttribute("d", ice); L.glint.setAttribute("d", glint); L.crack.setAttribute("d", crack);
+    L.iceHole.style.display = iceHole ? "" : "none";
+    if (iceHole) L.iceHole.setAttribute("transform", `translate(${P(SX(iceHole), SY(groundAt(iceHole)))})`);
+
+    // snowballs
+    const bEls = L.balls.children;
+    for (let i = 0; i < bEls.length; i++) {
+      const b = enc && enc.kind === "snowball" ? enc.balls[i] : null, bx = b ? x - b.g : 0;
+      if (!b || bx < x0 || bx > x1 || overGap(bx)) { bEls[i].style.display = "none"; continue; }
+      bEls[i].style.display = "";
+      bEls[i].setAttribute("transform", `translate(${P(SX(bx), SY(groundAt(bx) - BALL_R))}) rotate(${F(b.spin * 57)})`);
+    }
+    const next = enc && enc.kind === "snowball" ? enc.balls.find((b) => !b.over) : null;
+    if (next && x - next.g < camX && mode === "ride" && !av) {
+      L.avEdge.hidden = false; L.avEdge.textContent = "◀ snowball"; L.avEdge.classList.toggle("sk-close", next.g < 320);
+    }
+
+    // the race
+    const race = enc && enc.kind === "race" ? enc : null, rx = race ? x + race.lead : 0;
+    L.rival.style.display = race && rx > x0 && rx < x1 ? "" : "none";
+    if (race) L.rival.setAttribute("transform", `translate(${P(SX(rx), SY(race.y))}) rotate(${F(race.air ? 6 : Math.atan(slopeAt(rx)) * 57.3)}) scale(1.25)`);
+    L.finish.style.display = race && race.flag > x0 && race.flag < x1 ? "" : "none";
+    if (race) L.finish.setAttribute("transform", `translate(${P(SX(race.flag), SY(groundAt(race.flag)))})`);
+
+    // the tailwind's ribbon, streaming off his pack
+    if (flowT > 0 && mode === "ride") { trail.unshift([x - 10, y - 34]); if (trail.length > 26) trail.pop(); }
+    else if (trail.length) trail.pop();
+    let rb = "";
+    if (trail.length > 3) {
+      const t = performance.now() / 90, up = [], dn = [];
+      trail.forEach(([tx, ty], i) => {
+        const w = 5 * (1 - i / trail.length), sway = Math.sin(t - i * 0.55) * Math.min(7, i * 0.6);
+        up.push(P(SX(tx), SY(ty) + sway - w)); dn.push(P(SX(tx), SY(ty) + sway + w));
+      });
+      rb = "M" + up.join("L") + "L" + dn.reverse().join("L") + "Z";
+    }
+    L.ribbon.setAttribute("d", rb);
+
+    // once in a while
+    if (cameo) {
+      let show = false;
+      if (cameo.kind === "yeti") {
+        show = cameo.x > x0 && cameo.x < x1 && !overGap(cameo.x);
+        if (show) L.cameo.setAttribute("transform", `translate(${P(SX(cameo.x), SY(groundAt(cameo.x) + 2))}) scale(1.15)`);
+      } else if (cameo.kind === "balloon") {
+        const px = (cameo.x - x) * 0.16;                 // far off: it hardly moves as you go by
+        show = Math.abs(px) < VW * 0.8;
+        if (show) L.cameo.setAttribute("transform", `translate(${F(VW * zoom * 0.55 + px)},${F(VH * zoom * 0.2 + Math.sin(performance.now() / 1400) * 8)}) scale(${F(1.2 * zoom)})`);
+      } else {
+        show = dusk > 0.5 || root.classList.contains("sk-night-start");
+        if (show && ((cameo.n = (cameo.n || 0) + 1) % 3 === 1)) {
+          const t = performance.now() / 2600; let d = "";
+          for (let b = 0; b < 3; b++) {
+            const pts = [];
+            for (let i = 0; i <= 16; i++) pts.push(P(VW * zoom * i / 16, VH * zoom * (0.12 + b * 0.055) + Math.sin(i * 0.55 + t + b * 1.4) * 22 * zoom));
+            d += `<path class="sk-aurora sk-aurora-${b}" d="M${pts.join("L")}"/>`;
+          }
+          L.cameo.innerHTML = d;
+        }
+      }
+      L.cameo.style.display = show ? "" : "none";
+    }
+    void dt;
+  }
+  const F = (n) => n.toFixed(1);
 
   /* ---------- drawing ---------- */
 
@@ -605,7 +869,7 @@ window.Ski = (function () {
     L.puffs.setAttribute("d", pd);
 
     // speed streaks once the chain is cooking
-    const heat = clamp((combo - 3) / 3, 0, 1);
+    const heat = Math.max(clamp((combo - 3) / 3, 0, 1), flowT > 0 ? 1 : 0, whiteout * 0.7);   // or a storm at your back
     if (heat > 0 && mode === "ride") {
       const th = Math.atan(slopeAt(x)), span = VW * zoom + 300, c = Math.cos(th), sn = Math.sin(th);
       let sd = "";
@@ -699,6 +963,7 @@ window.Ski = (function () {
     av = null; nextAvX = AV_FIRST[0] + Math.random() * (AV_FIRST[1] - AV_FIRST[0]);
     goat = null; nextGoatX = 3200 + Math.random() * 3000;
     nextBarkX = SIGN_EVERY;
+    encountersReset();
     flightGap = false; prevX = x; avLastX = x; goalToastT = 0;
     L.alert.hidden = true; L.avEdge.hidden = true; L.goalToast.hidden = true;
     L.aval.style.display = "none"; L.goat.style.display = "none";
@@ -896,11 +1161,11 @@ window.Ski = (function () {
   ];
   function phaseAt(wx) {
     for (const p of PHASES) if (wx < p.until) return p;
-    const d = Math.min(1, (wx - 44000) / 40000);
+    const d = Math.min(1, (wx - 44000) / 40000), more = clamp((wx - 84000) / 90000, 0, 1);
     return {
       bag: ["roll", "kicker", "mega", "bump", "drop", "crest", "shelf", "trough", "huge", "bridge"],
       rails: true,
-      rocks: true, rockP: lerp(0.48, 0.60, d), rockKinds: 3, chasm: true,
+      rocks: true, rockP: lerp(0.48, 0.60, d) + 0.16 * more, rockKinds: 3, cluster: 0.22 + 0.4 * more, chasm: true,
       gap: [lerp(180, 300, d), lerp(300, 420, d)],
       breather: lerp(0.30, 0.15, d),
     };
@@ -909,25 +1174,48 @@ window.Ski = (function () {
   /* Cosmetic bands, on their own schedule and deliberately independent of the
      difficulty PHASES: the mountain should change character because you have
      descended, not because the game has decided to get harder. */
-  const BAND_LEN = 7000, BAND_KINDS = ["piste", "glade", "open", "whiteout"];
+  const BAND_LEN = 7000;
+  /* Two of them change how it rides: on the ice field the edges barely bite,
+     so you carry more speed; through the village the fences are rooftops and
+     there are far more of them. Always the piste first, then a new order every
+     run, never the same twice in a row (it used to be the same four on a
+     loop, and by the second time round you knew it). */
+  const BANDS = {
+    piste: "", glade: "into the trees", open: "open slopes", whiteout: "a storm's coming in",
+    ice: "the ice field", village: "through the village",
+  };
+  let bandSeq = ["piste"], onlyBand = "";
+  function bandKind(i) {
+    if (onlyBand) return onlyBand;
+    while (bandSeq.length <= i) {
+      const next = Object.keys(BANDS).filter((k) => k !== "piste").sort(() => Math.random() - 0.5);
+      if (next[0] === bandSeq[bandSeq.length - 1]) next.push(next.shift());
+      bandSeq.push(...next, "piste");
+    }
+    return bandSeq[i];
+  }
   function bandAt(wx) {
     /* Clamped at zero: JS's % is signed, so a negative wx (the chair on its
-       way in) indexed BAND_KINDS[-1] and handed the trees an undefined
+       way in) indexed the list at -1 and handed the trees an undefined
        spacing table. The world starts at 0; before that it's all one band. */
     wx = Math.max(0, wx);
     const i = Math.floor(wx / BAND_LEN), f = (wx % BAND_LEN) / BAND_LEN;
-    return { kind: BAND_KINDS[i % BAND_KINDS.length],
+    return { kind: bandKind(i), i,
              blend: clamp(Math.min(f, 1 - f) / 0.14, 0, 1) };   // crossfade the seams
   }
-  const TREE_SPACING = { piste: [260, 900], glade: [90, 260], open: [1400, 3000], whiteout: [400, 1200] };
+  const TREE_SPACING = { piste: [260, 900], glade: [90, 260], open: [1400, 3000], whiteout: [400, 1200],
+                         ice: [1100, 2400], village: [420, 1100] };
 
   /* A fence line to grind. Sits above the snow on a stretch that is neither a
      launch nor a landing, so aiming for it is a choice you make rather than
      something you fall onto. */
-  function addRail(from, len, lift) {
-    const x0 = from, x1 = from + len;
-    if (overGap(x0) || overGap(x1)) return;
-    rails.push({ x0, x1, kind: "fence",
+  function addRail(from, len, lift, kind = "fence") {
+    /* only over hill that's been built. Past the end of it groundAt() is a
+       lap-old memory, and one end of the rail was planted at whatever height
+       that said: a fence into the sky, or a chalet two hundred feet tall. */
+    const x0 = from, x1 = Math.min(from + len, cur.x - 24);
+    if (x1 - x0 < 110 || overGap(x0) || overGap(x1)) return;
+    rails.push({ x0, x1, kind, seed: Math.random() * 100,
                  y0: groundAt(x0) - lift, y1: groundAt(x1) - lift * 0.82 });
   }
 
@@ -937,6 +1225,22 @@ window.Ski = (function () {
   let props = [], nextProp = 1600;  // scenery you pass: a cairn, a hut, a line of flags
   let megas = [];                   // big-air lips, so they can be signposted
   let railsOn = false;
+
+  /* A frozen tarn: flat, clear of everything, and thin. Stay down on it for
+     more than about a second and it goes, so you cross it in hops. The one
+     place the game asks you to keep jumping rather than pick your moment. */
+  let lakes = [], nextLake = 15000, iceT = 0, iceHole = 0;
+  const ICE_HOLD = 1.0;
+  function emitLake() {
+    knot(110, 0.09);
+    const a = cur.x;
+    knot(60, 0.045); knot(rand(900, 1300), 0.045);
+    lakes.push({ x0: a + 40, x1: cur.x, seed: Math.random() * 100, done: false });
+    knot(110, grade);
+    noRocks(a - 260, cur.x - a + 420);
+    bake();
+  }
+  const lakeAt = (px) => lakes.find((l) => px > l.x0 && px < l.x1);
 
   const CHASM_SPACING = 1700, CHASM_P = 0.72, GAP_ABS_MAX = 460;
   /* A crevasse must be too wide to coast and narrow enough to jump. 1.9x the
@@ -1003,10 +1307,12 @@ window.Ski = (function () {
     const a = cur.x;
     const long = railsOn && Math.random() < 0.3;
     knot(rand(60, 100), grade * 0.5);
-    knot(long ? rand(620, 900) : rand(140, 240), rand(0.06, 0.13));
+    const roofs = bandAt(a).kind === "village";
+    knot(long ? rand(620, 900) : roofs ? rand(260, 380) : rand(140, 240), rand(0.06, 0.13));
     knot(rand(70, 120), grade);
-    if (railsOn && Math.random() < 0.55) {
+    if (railsOn && Math.random() < (roofs ? 0.95 : 0.55)) {
       bake();
+      if (roofs) { addRail(a + 80, long ? rand(420, 620) : rand(200, 300), rand(62, 88), "roof"); return; }
       const r = Math.random();
       // short hop-on, standard, or an absurd one that runs the whole shelf
       const len = r < 0.3 ? rand(120, 190) : r < 0.82 ? rand(210, 330) : rand(560, 900);
@@ -1224,7 +1530,10 @@ window.Ski = (function () {
     const ph = phaseAt(cur.x);
     railsOn = !!ph.rails;
     stepGrade();
-    const x0 = cur.x;
+    const x0 = cur.x, village = bandAt(x0).kind === "village" && x0 > 8000;
+    if (village) railsOn = true;
+    if (x0 > nextLake) { nextLake = x0 + rand(15000, 24000); emitLake(); return; }
+    if (village && sinceBreather < 90 && Math.random() < 0.5) { emitShelf(); sprinkle(x0, ph); return; }
 
     if (ph.chasm && cur.x - sinceChasm > CHASM_SPACING && Math.random() < CHASM_P) {
       if (emitChasm(ph)) { sinceChasm = cur.x; sinceBreather++; sprinkle(x0, ph); return; }
@@ -1280,7 +1589,7 @@ window.Ski = (function () {
     let planted = false;
     for (let rx = x0 + 110; rx < x1 - 110; rx += rand(360, 760)) {
       if (Math.random() > (ph.rockP ?? 0.4)) continue;
-      const cluster = Math.random() < 0.22 ? 2 : 1;
+      const cluster = Math.random() < (ph.cluster ?? 0.22) ? 2 : 1;
       for (let c = 0; c < cluster; c++) {
         const px = rx + c * rand(44, 68);
         if (px > x1 - 70) break;
@@ -1341,6 +1650,7 @@ window.Ski = (function () {
     rails = []; megas = []; onRail = null; railDist = 0; bakeI = 0;
     nextSign = SIGN_EVERY; nextProp = 1600;
     grade = 0.30; sinceBreather = 0; sinceChasm = -1e9;
+    bandSeq = ["piste"]; lakes = []; nextLake = rand(13000, 17000);
     Y.fill(0); M.fill(0); GAP.fill(0);
     cur = { x: 0, y: 0, m: 0.06, gap: false };
     K.push(cur);
@@ -1383,12 +1693,14 @@ window.Ski = (function () {
   /* The combo's whole payoff. Overspeed only ever makes gaps easier to clear
      (the clearance proof is against the floor, not the ceiling) — what it costs
      you is reaction time on the rocks, which is the right thing to be risking. */
-  const comboCeil = () => SPEED_CAP * (1 + Math.min(combo, COMBO_MAX) * COMBO_SPEED);
+  const comboCeil = () => SPEED_CAP * (1 + Math.min(combo, COMBO_MAX) * COMBO_SPEED)
+    * (onIce ? 1.1 : 1) * (flowT > 0 ? 1.12 : 1);
+  let onIce = false;
 
   function snowStep(dt) {
     const th = Math.atan(slopeAt(x));
     // gravity along the slope, minus drag and edge friction
-    speed += (GRAV_ALONG * Math.sin(th) - DRAG * speed - EDGE_DRAG * Math.abs(Math.sin(th))) * dt;
+    speed += (GRAV_ALONG * Math.sin(th) - DRAG * (onIce ? 0.45 : flowT > 0 ? 0.6 : 1) * speed - EDGE_DRAG * Math.abs(Math.sin(th))) * dt;
     speed = clamp(speed, SPEED_MIN, comboCeil());    // <- the generator's proof needs this floor
     ang = th;
 
@@ -1662,10 +1974,20 @@ window.Ski = (function () {
        matching the slope, that's a flip — being three degrees short of a
        textbook 360 is not the interesting distinction. */
     const f = Math.floor(Math.abs(spun) / TAU + 0.28);
+    /* Didn't turn, didn't get it wrong. Tapped at the foot of a steep ramp the
+       hop ran straight into the rising snow, a frame later, at the angle of
+       the flat he'd just left, and that was "caught an edge": a death for
+       pressing the button. It's just a hop that didn't come to anything. */
+    const flat = Math.abs(spun) < 0.5;
+    if (flat && airT < 0.14) {
+      speed = clamp(Math.hypot(vx, vy), SPEED_MIN, comboCeil());
+      state = "snow"; ang = th; spun = 0; spinW = 0;
+      return;
+    }
 
     /* Tolerance widens with airtime and with flips landed (both mean you
        committed), and narrows with speed. Signs live here, once. */
-    const tol = clamp(
+    const tol = flat ? 1.25 : clamp(
       TOL_0
       + Math.min(TOL_AIR_MAX, TOL_AIR * airT)
       - Math.min(TOL_FAST_MAX, TOL_FAST * Math.max(0, launchSpeed - TOL_FAST_FROM) / 100)
@@ -1680,7 +2002,7 @@ window.Ski = (function () {
     const thAhead = Math.atan(slopeAt(x + Math.max(24, vx * AIM_LOOK)));
     const off = Math.min(Math.abs(wrapAngle(ang - th)),
                          Math.abs(wrapAngle(ang - thAhead)));
-    if (off > tol) { crash(f > 0 ? "landed it wrong" : "caught an edge"); return; }
+    if (off > tol && flowT <= 0) { crash(f > 0 ? "landed it wrong" : "caught an edge"); return; }
 
     // clean: keep the along-slope component, with a small reward
     const landOff = off;
@@ -1714,6 +2036,7 @@ window.Ski = (function () {
 
   function crash(why) {
     if (mode !== "ride") return;
+    if (window.Ski) window.Ski._why = why;
     state = "crashed";
     freezeT = REDUCED.matches ? 0 : 0.085;      // the instant of it holds, then he goes
     buzz([60, 40, 25]);
@@ -1721,7 +2044,8 @@ window.Ski = (function () {
     L.meterWrap.hidden = true; L.mult.hidden = true;
     // caught over a hole there's no snow to be buried in: down he goes
     endKind = why === "into the crevasse" || (/avalanche/.test(why) && overGap(x)) ? "crevasse" : /avalanche/.test(why) ? "buried" : "slide";
-    beginSettle(endKind === "crevasse" ? "hole" : endKind === "buried" ? "buried" : "slide", () => finish(why));
+    if (why === "through the ice") { endKind = "ice"; iceHole = x; puff(16, 190, 220); }
+    beginSettle(endKind === "ice" ? "ice" : endKind === "crevasse" ? "hole" : endKind === "buried" ? "buried" : "slide", () => finish(why));
   }
 
   /* The follow-through. `next` is what the fall hands off to — the stamp for
@@ -1763,6 +2087,8 @@ window.Ski = (function () {
         buried = true; moundX = x; moundScale = 1;
         puff(14, 160, 200);
       }
+    } else if (settleKind === "ice") {
+      speed = 0; y = groundAt(x) + 34 * Math.min(1, k * 2.2);        // in to the waist
     } else if (settleKind === "hole") {
       vy = Math.min(VY_MAX, vy + G * dt);
       x += vx * dt; y += vy * dt;
@@ -1979,6 +2305,17 @@ window.Ski = (function () {
     <circle class="sk-head" cx="1.5" cy="-30" r="6.5"/>
     <path class="sk-ink sk-thin" d="M-4.5,-33 C-1,-37.2 5.5,-37.2 8.5,-33"/>`;
 
+  /* The once-in-a-while things. Pencil, like the goat: company, not hazards. */
+  const YETI = `
+    <path class="sk-yeti" d="M-17,0 C-22,-16 -24,-34 -17,-48 C-19,-62 -10,-72 0,-72 C10,-72 19,-62 17,-48 C24,-34 22,-16 17,0 L7,0 L4,-9 L-4,-9 L-7,0 Z"/>
+    <path class="sk-yeti-line" d="M-19,-42 C-27,-34 -28,-24 -24,-17"/><g class="sk-yeti-wave"><path class="sk-yeti-line sk-yeti-arm" d="M18,-44 C27,-50 31,-60 30,-70"/></g>
+    <path class="sk-yeti-line" d="M-8,-56 C-4,-61 4,-61 8,-56 C8,-47 -8,-47 -8,-56 Z M-13,-30 l-3,5 M-6,-26 l-2,5 M5,-28 l3,5 M12,-32 l3,5 M-10,-15 l-2,5 M10,-15 l2,5"/>
+    <circle class="sk-yeti-eye" cx="-3.4" cy="-55" r="1.5"/><circle class="sk-yeti-eye" cx="3.4" cy="-55" r="1.5"/><path class="sk-yeti-line" d="M-3,-50.5 C-1,-49 1,-49 3,-50.5"/>`;
+  const BALLOON = `
+    <path class="sk-yeti" d="M0,34 C-13,20 -31,8 -31,-14 C-31,-33 -17,-46 0,-46 C17,-46 31,-33 31,-14 C31,8 13,20 0,34 Z"/>
+    <path class="sk-balloon-red" d="M0,34 C-6,20 -11,6 -11,-14 C-11,-33 -6,-46 0,-46 C6,-46 11,-33 11,-14 C11,6 6,20 0,34 Z"/>
+    <path class="sk-yeti-line" d="M-6,30 L-5,42 M6,30 L5,42 M-6,42 L6,42 L5,51 L-5,51 Z"/>`;
+
   /* A mountain goat, side on, in pencil grey — scenery that runs away, so it
      must never read as a hazard: no solid ink, no crimson. */
   const GOAT = `
@@ -2086,6 +2423,7 @@ window.Ski = (function () {
         </defs>
         <rect id="skSky" x="0" y="0" width="100%" height="100%"/>
         <g id="skStars"></g>
+        <g id="skCameo" class="sk-cameo" style="display:none"></g>
         <path id="skFar3" class="sk-ridge sk-ridge-3"/>
         <path id="skFar2" class="sk-ridge sk-ridge-2"/>
         <path id="skFar1" class="sk-ridge sk-ridge-1"/>
@@ -2096,6 +2434,7 @@ window.Ski = (function () {
         <path id="skChasmShade" class="sk-chasm-shade"/>
         <path id="skFaces" class="sk-face"/>
         <path id="skSlope" class="sk-slope"/>
+        <path id="skIce" class="sk-ice"/><path id="skGlint" class="sk-glint"/><path id="skCrack" class="sk-crack"/>
         <path id="skSpray" class="sk-spray"/>
         <g id="skRails"></g>
         <g id="skRocks"></g>
@@ -2148,7 +2487,12 @@ window.Ski = (function () {
           <path id="skClimbBody" class="sk-ink sk-climb"/>
           <circle id="skClimbHead" class="sk-head" r="8.5"/>
         </g>
+        <g id="skFinish" class="sk-finish" style="display:none"><path class="sk-ink sk-thick" d="M0,0 L0,-96 M74,8 L74,-92"/><path class="sk-finish-cloth" d="M0,-96 L74,-92 L74,-68 L0,-72 Z"/><text x="37" y="-76" text-anchor="middle" transform="rotate(3 37 -76)">finish</text></g>
+        <g id="skBalls"></g>
+        <g id="skRival" class="sk-rival" style="display:none">${RIDER}</g>
+        <path id="skRibbon" class="sk-ribbon"/>
         <g id="skRider">${RIDER}</g>
+        <g id="skIceHole" style="display:none"><path class="sk-hole" d="M-40,1 L-26,-5 L-9,0 L8,-5 L24,-1 L41,2 L46,34 L-46,34 Z"/><path class="sk-crack" d="M-40,1 L-26,-5 L-9,0 L8,-5 L24,-1 L41,2 M-46,-2 L-58,-7 L-50,1 M44,-1 L57,-5 L51,3"/></g>
         <g id="skRiderCrash" style="display:none">${RIDER_CRASH}</g>
         <g id="skRiderSeated" style="display:none">${RIDER_SEATED}</g>
         <!-- Felix draws OVER the rider. He is on the near side, and when he
@@ -2163,6 +2507,7 @@ window.Ski = (function () {
         <g id="skFloaters"></g>
         <rect id="skWhite" x="0" y="0" width="100%" height="100%" fill="var(--paper)" opacity="0"/>
       </svg>
+      <p class="sk-place" id="skPlace" hidden></p>
       <p class="sk-dist"><span id="skDist">0</span> m</p>
       <p class="sk-pb" id="skPB" hidden></p>
       <p class="sk-combo" id="skCombo" hidden></p>
@@ -2211,6 +2556,9 @@ window.Ski = (function () {
       aval: $("#skAval", root), avFill: $("#skAvFill", root), avWash: $("#skAvWash", root),
       avInk: $("#skAvInk", root), avTumble: $("#skAvTumble", root),
       puffs: $("#skPuffs", root), flakes: $("#skFlakes", root), goat: $("#skGoat", root),
+      cameo: $("#skCameo", root), ice: $("#skIce", root), glint: $("#skGlint", root), crack: $("#skCrack", root),
+      balls: $("#skBalls", root), rival: $("#skRival", root), finish: $("#skFinish", root), ribbon: $("#skRibbon", root),
+      iceHole: $("#skIceHole", root), place: $("#skPlace", root),
       streaks: $("#skStreaks", root), floaters: $("#skFloaters", root),
       alert: $("#skAlert", root), avEdge: $("#skAvEdge", root),
       goalToast: $("#skGoalToast", root), goalCard: $("#skGoalCard", root),
@@ -2247,9 +2595,18 @@ window.Ski = (function () {
     for (let i = 0; i < 4; i++) {
       const g = ns("g", { class: "sk-rail" });
       g.appendChild(ns("path", { class: "sk-rail-post" }));
+      g._house = ns("path", { class: "sk-house" }); g._panes = ns("path", { class: "sk-panes" });
       g.appendChild(ns("path", { class: "sk-rail-bar" }));
+      g.append(g._house, g._panes);
+      g.insertBefore(g._house, g.firstChild); g.insertBefore(g._panes, g.children[1]);
+      g._post = g.children[2]; g._bar = g.children[3];
       g.style.display = "none";
       L.railsG.appendChild(g);
+    }
+    for (let i = 0; i < 3; i++) {
+      const g = ns("g", { class: "sk-ball", style: "display:none" });
+      g.innerHTML = `<circle r="${BALL_R}"/><path d="M-13,-8 C-8,-15 2,-17 9,-13 M-16,3 C-14,10 -7,15 1,15 M4,-4 C9,-3 13,1 13,7 M-6,-2 l4,4"/>`;
+      L.balls.appendChild(g);
     }
     for (let i = 0; i < 4; i++) {
       const g = ns("g", { class: "sk-prop" });
@@ -2516,12 +2873,28 @@ window.Ski = (function () {
       const el = railEls[li];
       el.style.display = "";
       const ax = SX(r.x0), ay = SY(r.y0), bx = SX(r.x1), by = SY(r.y1);
-      el.children[1].setAttribute("d", `M${P(ax, ay)} L${P(bx, by)}`);
-      const bridge = r.kind === "bridge";
+      el._bar.setAttribute("d", `M${P(ax, ay)} L${P(bx, by)}`);
+      const bridge = r.kind === "bridge", roof = r.kind === "roof";
+      el.classList.toggle("sk-rail-roof", roof);
+      let house = "", panes = "";
+      if (roof) {
+        // a row of chalets sharing a ridge line: walls to the snow, lit windows, a chimney or two
+        const n = Math.max(2, Math.round((r.x1 - r.x0) / 96));
+        house = `M${P(ax + 5, ay)}L${P(bx - 5, by)}L${P(bx - 5, SY(groundAt(r.x1) + 6))}`;
+        for (let k = n - 1; k >= 0; k--) { const wx = r.x0 + (r.x1 - r.x0) * k / n; house += `L${P(k ? SX(wx) : ax + 5, SY(groundAt(wx) + 6))}`; }
+        house += "Z";
+        for (let k = 0; k < n; k++) {
+          const f = (k + 0.5) / n, wx = r.x0 + (r.x1 - r.x0) * f, top = r.y0 + (r.y1 - r.y0) * f, gy = groundAt(wx);
+          const cy = (top + gy) / 2 + 3, h = Math.min(11, (gy - top) * 0.22), px = SX(wx), py = SY(cy);
+          panes += `M${P(px - 9, py - h)}h18v${F(2 * h)}h-18ZM${P(px, py - h)}v${F(2 * h)}`;
+          if (wob(r.seed + k) < 0.4) { const qx = px + 24, qy = SY(top + 2); house += `M${P(qx - 6, qy)}v-17h12v17`; }
+        }
+      }
+      el._house.setAttribute("d", house); el._panes.setAttribute("d", panes);
       el.classList.toggle("sk-rail-bridge", bridge);
       let rig = "";
       const nPost = Math.max(2, Math.round((r.x1 - r.x0) / (bridge ? 46 : 62)));
-      for (let k = 0; k <= nPost; k++) {
+      for (let k = 0; !roof && k <= nPost; k++) {
         const f = k / nPost, wx = r.x0 + (r.x1 - r.x0) * f;
         const tx = SX(wx), ty = SY(r.y0 + (r.y1 - r.y0) * f);
         /* A fence stands on the snow; a bridge hangs over a hole, so posts
@@ -2536,7 +2909,7 @@ window.Ski = (function () {
         const mid = { x: (ax + bx) / 2, y: (ay + by) / 2 + 26 };
         rig += `M${P(ax, ay - 30)} Q${P(mid.x, mid.y - 30)} ${P(bx, by - 30)}`;
       }
-      el.children[0].setAttribute("d", rig);
+      el._post.setAttribute("d", rig);
       el.classList.toggle("sk-rail-live", onRail === r);
       li++;
     }
@@ -2656,7 +3029,7 @@ window.Ski = (function () {
       }
     }
 
-    if (stats) extrasDraw();
+    if (stats) { extrasDraw(); encountersDraw(); }
 
     // the rider
     /* Smaller on the chair, and pushed apart along the seat. At full size two
@@ -2671,7 +3044,7 @@ window.Ski = (function () {
        ground that doesn't exist yet, and slopeAt() there is meaningless. */
     L.seated.setAttribute("transform",
       `translate(${P(SX(x), SY(y))}) rotate(${(ang * 180 / Math.PI).toFixed(1)}) scale(${(1.35 * side).toFixed(2)},1.35)`);
-    const crashed = state === "crashed";
+    const crashed = state === "crashed" && endKind !== "ice";      // in the water he's upright, and in to the waist
     const hide = riderHidden || buried;
     L.rider.style.display  = (!hide && !seated && !crashed) ? "" : "none";
     L.crash.style.display  = (!hide && !seated && crashed) ? "" : "none";
@@ -2784,11 +3157,12 @@ window.Ski = (function () {
   }
 
   function teach() {
+    if (!taught.ice && lakes.some((l) => l.x0 - x > 60 && l.x0 - x < 700)) tipT = 0;   // can't wait its turn
     if (tipT > 0) return;
 
     // the briefing, one line at a time
     const intro = introTips();
-    if (introI < intro.length) {
+    if (introI < intro.length && !(!taught.ice && lakes.some((l) => l.x0 - x > 60 && l.x0 - x < 900))) {
       const [text, secs] = intro[introI];
       introI++;
       tip("intro" + introI, text, secs);
@@ -2796,6 +3170,10 @@ window.Ski = (function () {
     }
 
     const t = TOUCH.matches;
+    if (!taught.ice && lakes.some((l) => l.x0 - x > 60 && l.x0 - x < 900)) {
+      tip("ice", "thin ice ahead: keep hopping, don't settle on it", 3.6);
+      return;
+    }
     if (state === "air" && airT > 0.35 && !taught.flip) {
       tip("flip", "hold to flip, let go to land level", 3.0);
       return;
@@ -2811,7 +3189,7 @@ window.Ski = (function () {
     }
     const railSoon = rails.some((r) => r.kind !== "bridge" && r.x0 - x > 200 && r.x0 - x < 900);
     if (railSoon && !taught.rail) {
-      tip("rail", "land on the fence to grind it, which keeps your combo alive", 3.6);
+      tip("rail", "land on the fence (or a rooftop) to grind it, which keeps your combo alive", 3.6);
     }
   }
 
@@ -2962,6 +3340,7 @@ window.Ski = (function () {
         if (state === "rail") continue;
         if (state === "air" && y < groundAt(r.x) - r.r * 1.15) continue;
         r.hit = true;
+        if (flowT > 0) { smash(r.x); continue; }
         crash("clipped a rock");
         break;
       }
@@ -2972,6 +3351,9 @@ window.Ski = (function () {
          feel. It never touches the rider or Felix — losing yourself is not
          a difficulty, it's a bug. */
       const b = bandAt(x);
+      onIce = b.kind === "ice";
+      if (b.i !== bandWas) { bandWas = b.i; if (BANDS[b.kind] && !av) { L.place.textContent = BANDS[b.kind]; L.place.hidden = false; placeT = 2.2; } }
+      if (placeT > 0 && (placeT -= dt) <= 0) L.place.hidden = true;
       whiteout = b.kind === "whiteout" ? b.blend : 0;
       const veil = 1 - whiteout * 0.82;
       /* Multiply into each layer's AUTHORED alpha. Writing the veil straight
@@ -3078,6 +3460,7 @@ window.Ski = (function () {
 
   function finish(why) {
     setMode("over");
+    hush();
     root.classList.add("sk-done");
     /* endMetres is pinned at the moment of the fall, not read now — he
        slides on for most of a second afterwards and the counter ticking up
@@ -3120,7 +3503,7 @@ window.Ski = (function () {
        from there dropped him to the snow in one frame, or left him hanging
        over a crevasse */
     if (mode === "ride" && state !== "snow") { wantStop = true; return; }
-    if (mode === "ride") { endKind = "stop"; beginSettle("stop", startRecall); endBest = recordBest().isBest; bankGoals(); return; }
+    if (mode === "ride") { hush(); endKind = "stop"; beginSettle("stop", startRecall); endBest = recordBest().isBest; bankGoals(); return; }
     if (mode === "settle") { const n = settleNext; settleNext = null; if (n) n(); return; }
     startRecall();
   }
@@ -3162,6 +3545,7 @@ window.Ski = (function () {
     } else {
       y = buried ? groundAt(moundX) : groundAt(x);
       if (buried) x = moundX;
+      if (kind === "ice") { x += 122; y = groundAt(x); }     // hauled out well past the hole: Felix sits between
     }
     seated = true;
     riderHidden = buried || kind === "crevasse";
@@ -3188,7 +3572,7 @@ window.Ski = (function () {
       plan.felixSpot = x - 44;
     }
     L.shout.hidden = false;
-    L.shout.textContent = kind === "stop" ? "good run" : kind === "buried" ? "hang on!" : "you alright?";
+    L.shout.textContent = kind === "stop" ? "good run" : kind === "buried" ? "hang on!" : kind === "ice" ? "bit chilly?" : "you alright?";
     saidBye = false; felixLick = 0; felixTilt = 0; felixSpin = 0;
     recallFromX = felixX;
     setMode("recall");
@@ -3406,6 +3790,39 @@ window.Ski = (function () {
                metres: Math.floor(x / 20) };
     },
     _press: () => press(), _release: () => release(),
+    /* A steady player with one button, for the tests: plays without pictures
+       and says how far it got and what stopped it. */
+    _bot(dt) {
+      if (this._rel > 0 && (this._rel -= dt) <= 0) release();
+      if (mode !== "ride" || state !== "snow" || held) return;
+      const tap = (len) => { press(); this._rel = len; };
+      let gap = 9e9, rock = null;
+      for (const m of marks) if (!m.bridged && m.x > x) gap = Math.min(gap, m.x - x);
+      for (const r of rocks) if (!r.hit && r.x > x && (!rock || r.x < rock.x)) rock = r;
+      const ball = enc && enc.kind === "snowball" && enc.balls.find((b) => !b.over);
+      if (gap < speed * 0.09) return tap(0.05);
+      if (rock && rock.x - x < speed * (0.12 + rock.r / 260)) return tap(0.05);
+      if (ball && ball.g > 0 && ball.g < 74) return tap(0.05);
+      if (lakeAt(x) && iceT > 0.45) return tap(0.05);
+      // room for a flip, and a reason to want one
+      const near = Math.min(gap, rock ? rock.x - x : 9e9, ball ? 0 : 9e9);
+      if (!this._calm && near > speed * 1.9 && comboT < 1.6 && slopeAt(x) > 0.2 && !lakes.some((l) => l.x1 > x && l.x0 < x + speed * 1.6)) tap(0.56);
+    },
+    _sim(seconds) {
+      cancelAnimationFrame(raf); raf = 0; root.hidden = false; reset(false); setMode("ride"); this._rel = 0;
+      const met = { snowball: 0, race: 0 }; let was = null, n = 0;
+      for (; n < seconds * 60 && mode === "ride"; n++) {
+        this._bot(1 / 60); step(1 / 60);
+        if (enc && enc !== was) met[enc.kind]++; was = enc;
+      }
+      const why = mode === "ride" ? "" : endKind + ":" + this._why; release();
+      return { ok: mode === "ride", why, secs: Math.round(n / 60), metres: Math.floor(x / 20), met, stats: { ...stats }, bands: bandSeq.slice(0, 8), flow: flowCool > 0 };
+    },
+    _band: (k) => { onlyBand = k || ""; },
+    _next: (k) => { due = k === "lake" ? null : { kind: k, n: 1, from: x }; if (k === "lake") nextLake = 0; else { nextEnc = 0; lastEnc = k === "race" ? "snowball" : "race"; av = null; nextAvX = x + 9e5; } },
+    _cameo: (k) => { cameo = { kind: k, x: x + 700 }; L.cameo.innerHTML = k === "yeti" ? YETI : k === "balloon" ? BALLOON : ""; L.cameo.setAttribute("class", "sk-cameo sk-cameo-" + k); },
+    _flow: () => { flowCool = 0; combo = 5; comboT = COMBO_HOLD; },
+    _enc: () => ({ enc, iceT, lake: !!lakeAt(x), toLake: Math.min(9e9, ...lakes.filter((l) => l.x0 > x).map((l) => l.x0 - x)), flowT, band: bandAt(x).kind, nextEnc, nextLake }),
     _forceAvalanche: (gap) => { av = { phase: "chase", t: 0, gap, front: x - gap }; },
     /* Felix's footing, so a test can prove he never drops through the world */
     _felix: () => ({ x: felixX, y: felixY, vy: felixV, air: felixAir,
